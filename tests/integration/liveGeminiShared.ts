@@ -373,7 +373,8 @@ export async function sendAndValidate(
   const messages = buildMessages();
 
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 600_000);
+  const requestTimeoutMs = Number(process.env.TEST_REQUEST_TIMEOUT_MS) || 600_000;
+  const timeout = setTimeout(() => controller.abort(), requestTimeoutMs);
   const start = performance.now();
 
   try {
