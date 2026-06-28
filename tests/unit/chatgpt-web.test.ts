@@ -3,9 +3,8 @@ import assert from "node:assert/strict";
 
 const { ChatGptWebExecutor, __derivePublicBaseUrlForTesting, __resetChatGptWebCachesForTesting } =
   await import("../../open-sse/executors/chatgpt-web.ts");
-const { describeChatGptWebHttpError } = await import(
-  "../../open-sse/executors/chatgptWebErrors.ts"
-);
+const { describeChatGptWebHttpError } =
+  await import("../../open-sse/executors/chatgptWebErrors.ts");
 const { getExecutor, hasSpecializedExecutor } = await import("../../open-sse/executors/index.ts");
 const { __setTlsFetchOverrideForTesting, looksLikeSse, TlsClientUnavailableError } =
   await import("../../open-sse/services/chatgptTlsClient.ts");
@@ -305,16 +304,16 @@ function reset() {
 
 // ─── Registration ───────────────────────────────────────────────────────────
 
-test("ChatGptWebExecutor is registered in executor index", () => {
+test("ChatGptWebExecutor is registered in executor index", async () => {
   assert.ok(hasSpecializedExecutor("chatgpt-web"));
   assert.ok(hasSpecializedExecutor("cgpt-web"));
-  const executor = getExecutor("chatgpt-web");
+  const executor = await getExecutor("chatgpt-web");
   assert.ok(executor instanceof ChatGptWebExecutor);
 });
 
-test("ChatGptWebExecutor alias resolves to same type", () => {
-  const a = getExecutor("chatgpt-web");
-  const b = getExecutor("cgpt-web");
+test("ChatGptWebExecutor alias resolves to same type", async () => {
+  const a = await getExecutor("chatgpt-web");
+  const b = await getExecutor("cgpt-web");
   assert.ok(a instanceof ChatGptWebExecutor);
   assert.ok(b instanceof ChatGptWebExecutor);
 });
@@ -1174,12 +1173,12 @@ test("MODEL_MAP drift guard: every advertised dot-form catalog id resolves to a 
       const body = JSON.parse(m.calls.bodies[convIdx]);
       assert.ok(
         !body.model.includes("."),
-        `${omniId} reached the backend as "${body.model}" (still dot-form) — missing MODEL_MAP entry causes silent model substitution`,
+        `${omniId} reached the backend as "${body.model}" (still dot-form) — missing MODEL_MAP entry causes silent model substitution`
       );
       assert.notEqual(
         body.model,
         omniId,
-        `${omniId} fell through MODEL_MAP verbatim — add a dash-form mapping`,
+        `${omniId} fell through MODEL_MAP verbatim — add a dash-form mapping`
       );
     }
   } finally {

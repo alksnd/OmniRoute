@@ -165,13 +165,13 @@ describe("MimocodeExecutor", () => {
 
   it("is registered in executor index", async () => {
     const { getExecutor } = await import("../../open-sse/executors/index.ts");
-    const exec = getExecutor("mimocode");
+    const exec = await getExecutor("mimocode");
     assert.ok(exec instanceof MimocodeExecutor);
   });
 
   it("mcode alias works", async () => {
     const { getExecutor } = await import("../../open-sse/executors/index.ts");
-    const exec = getExecutor("mcode");
+    const exec = await getExecutor("mcode");
     assert.ok(exec instanceof MimocodeExecutor);
   });
 });
@@ -277,8 +277,22 @@ describe("mimocode per-account proxy", () => {
     const fp1 = "fingerprint-1";
     const fp2 = "fingerprint-2";
     (testExec as any).accounts = [
-      { fingerprint: fp1, jwt: "", expiresAt: 0, cooldownUntil: 0, consecutiveFails: 0, proxy: null },
-      { fingerprint: fp2, jwt: "", expiresAt: 0, cooldownUntil: 0, consecutiveFails: 0, proxy: null },
+      {
+        fingerprint: fp1,
+        jwt: "",
+        expiresAt: 0,
+        cooldownUntil: 0,
+        consecutiveFails: 0,
+        proxy: null,
+      },
+      {
+        fingerprint: fp2,
+        jwt: "",
+        expiresAt: 0,
+        cooldownUntil: 0,
+        consecutiveFails: 0,
+        proxy: null,
+      },
     ];
     (testExec as any).nextAccountIdx = 0;
 
@@ -314,7 +328,10 @@ describe("mimocode per-account proxy", () => {
     (testExec as any).syncAccountsFromCredentials({
       providerSpecificData: {
         accountProxies: [
-          { fingerprint: "nonexistent-fingerprint", proxy: { type: "socks5", host: "s5.example.com", port: 1080 } },
+          {
+            fingerprint: "nonexistent-fingerprint",
+            proxy: { type: "socks5", host: "s5.example.com", port: 1080 },
+          },
         ],
       },
     });
@@ -326,8 +343,22 @@ describe("mimocode per-account proxy", () => {
     const fp1 = "fp-a";
     const fp2 = "fp-b";
     (testExec as any).accounts = [
-      { fingerprint: fp1, jwt: "", expiresAt: 0, cooldownUntil: 0, consecutiveFails: 0, proxy: null },
-      { fingerprint: fp2, jwt: "", expiresAt: 0, cooldownUntil: 0, consecutiveFails: 0, proxy: null },
+      {
+        fingerprint: fp1,
+        jwt: "",
+        expiresAt: 0,
+        cooldownUntil: 0,
+        consecutiveFails: 0,
+        proxy: null,
+      },
+      {
+        fingerprint: fp2,
+        jwt: "",
+        expiresAt: 0,
+        cooldownUntil: 0,
+        consecutiveFails: 0,
+        proxy: null,
+      },
     ];
     (testExec as any).syncAccountsFromCredentials({
       providerSpecificData: {
@@ -351,7 +382,14 @@ describe("mimocode per-account proxy", () => {
     const fp = "test-fp-proxy";
     const proxyConfig = { type: "http", host: "proxy.test", port: 3128 };
     (testExec as any).accounts = [
-      { fingerprint: fp, jwt: "", expiresAt: 0, cooldownUntil: 0, consecutiveFails: 0, proxy: proxyConfig },
+      {
+        fingerprint: fp,
+        jwt: "",
+        expiresAt: 0,
+        cooldownUntil: 0,
+        consecutiveFails: 0,
+        proxy: proxyConfig,
+      },
     ];
     (testExec as any).nextAccountIdx = 0;
 
@@ -364,7 +402,14 @@ describe("mimocode per-account proxy", () => {
     const testExec = new MimocodeExecutor();
     const fp = "test-fp-persist";
     (testExec as any).accounts = [
-      { fingerprint: fp, jwt: "", expiresAt: 0, cooldownUntil: 0, consecutiveFails: 0, proxy: null },
+      {
+        fingerprint: fp,
+        jwt: "",
+        expiresAt: 0,
+        cooldownUntil: 0,
+        consecutiveFails: 0,
+        proxy: null,
+      },
     ];
     (testExec as any).nextAccountIdx = 0;
 

@@ -90,55 +90,55 @@ const noopExecuteInput = {
 
 // ── Registration Tests ───────────────────────────────────────────────────────
 
-test("HuggingChat executor is registered", () => {
+test("HuggingChat executor is registered", async () => {
   assert.ok(hasSpecializedExecutor("huggingchat"));
   assert.ok(hasSpecializedExecutor("hc"));
-  const executor = getExecutor("huggingchat");
+  const executor = await getExecutor("huggingchat");
   assert.ok(executor instanceof HuggingChatExecutor);
 });
 
-test("Phind executor is registered", () => {
+test("Phind executor is registered", async () => {
   assert.ok(hasSpecializedExecutor("phind"));
   assert.ok(hasSpecializedExecutor("ph"));
-  const executor = getExecutor("phind");
+  const executor = await getExecutor("phind");
   assert.ok(executor instanceof PhindExecutor);
 });
 
-test("Poe Web executor is registered", () => {
+test("Poe Web executor is registered", async () => {
   assert.ok(hasSpecializedExecutor("poe-web"));
   assert.ok(hasSpecializedExecutor("poe"));
-  const executor = getExecutor("poe-web");
+  const executor = await getExecutor("poe-web");
   assert.ok(executor instanceof PoeWebExecutor);
 });
 
-test("Venice Web executor is registered", () => {
+test("Venice Web executor is registered", async () => {
   assert.ok(hasSpecializedExecutor("venice-web"));
   assert.ok(hasSpecializedExecutor("ven"));
-  const executor = getExecutor("venice-web");
+  const executor = await getExecutor("venice-web");
   assert.ok(executor instanceof VeniceWebExecutor);
 });
 
-test("v0 Vercel Web executor is registered", () => {
+test("v0 Vercel Web executor is registered", async () => {
   assert.ok(hasSpecializedExecutor("v0-vercel-web"));
   assert.ok(hasSpecializedExecutor("v0"));
-  const executor = getExecutor("v0-vercel-web");
+  const executor = await getExecutor("v0-vercel-web");
   assert.ok(executor instanceof V0VercelWebExecutor);
 });
 
-test("Kimi Web executor is registered", () => {
+test("Kimi Web executor is registered", async () => {
   assert.ok(hasSpecializedExecutor("kimi-web"));
   // #4699: the `kimi` API-key provider must NOT be routed through KimiWebExecutor
   // (Bug 2) — it correctly falls through to DefaultExecutor. Only the explicit
   // kimi-web alias keeps the specialized web executor.
   assert.equal(hasSpecializedExecutor("kimi"), false);
-  const executor = getExecutor("kimi-web");
+  const executor = await getExecutor("kimi-web");
   assert.ok(executor instanceof KimiWebExecutor);
 });
 
-test("Doubao Web executor is registered", () => {
+test("Doubao Web executor is registered", async () => {
   assert.ok(hasSpecializedExecutor("doubao-web"));
   assert.ok(hasSpecializedExecutor("db"));
-  const executor = getExecutor("doubao-web");
+  const executor = await getExecutor("doubao-web");
   assert.ok(executor instanceof DoubaoWebExecutor);
 });
 
@@ -181,10 +181,10 @@ test("Doubao Web sets correct provider", () => {
 
 // ── Registration Tests (Qwen Web) ────────────────────────────────────────────
 
-test("Qwen Web executor is registered", () => {
+test("Qwen Web executor is registered", async () => {
   assert.ok(hasSpecializedExecutor("qwen-web"));
   assert.ok(hasSpecializedExecutor("qw"));
-  const executor = getExecutor("qwen-web");
+  const executor = await getExecutor("qwen-web");
   assert.ok(executor instanceof QwenWebExecutor);
 });
 

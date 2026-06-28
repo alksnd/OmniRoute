@@ -84,10 +84,10 @@ test("Command Code provider catalog has pinned models and alias lookup", () => {
   assert.equal(getRegistryEntry("cmd"), entry);
 });
 
-test("getExecutor returns the specialized Command Code executor", () => {
+test("getExecutor returns the specialized Command Code executor", async () => {
   assert.equal(hasSpecializedExecutor("command-code"), true);
-  assert.ok(getExecutor("command-code") instanceof CommandCodeExecutor);
-  assert.ok(getExecutor("cmd") instanceof CommandCodeExecutor);
+  assert.ok((await getExecutor("command-code")) instanceof CommandCodeExecutor);
+  assert.ok((await getExecutor("cmd")) instanceof CommandCodeExecutor);
 });
 
 type FetchCall = { url: string; init: Record<string, unknown>; body?: unknown };
@@ -99,7 +99,7 @@ test("Command Code executor posts wrapped body and required headers to /alpha/ge
     return commandCodeStream([{ type: "text-delta", text: "hello" }, { type: "finish" }]);
   };
 
-  const executor = getExecutor("command-code");
+  const executor = await getExecutor("command-code");
   const { response, url, headers, transformedBody } = await executor.execute({
     model: "gpt-5.4-mini",
     stream: false,
@@ -150,7 +150,9 @@ test("Command Code executor passes reasoning/thinking fields through to params (
     return commandCodeStream([{ type: "text-delta", text: "ok" }, { type: "finish" }]);
   };
 
-  await getExecutor("command-code").execute({
+  await (
+    await getExecutor("command-code")
+  ).execute({
     model: "deepseek/deepseek-v4-pro",
     stream: false,
     credentials: { apiKey: "cc_test_key" },
@@ -184,7 +186,9 @@ test("Command Code executor honors body.model rewrite from payload rules", async
   // (passed as the execute() model arg), but the payload rule overwrites
   // body.model to "deepseek/deepseek-v4-pro" (the vendor-prefixed form
   // Command Code's API expects).
-  await getExecutor("command-code").execute({
+  await (
+    await getExecutor("command-code")
+  ).execute({
     model: "deepseek-v4-pro-max",
     stream: false,
     credentials: { apiKey: "cc_test_key" },
@@ -213,7 +217,9 @@ test("Command Code raw NDJSON stream becomes OpenAI chat SSE chunks", async () =
     ]);
   };
 
-  const { response } = await getExecutor("command-code").execute({
+  const { response } = await (
+    await getExecutor("command-code")
+  ).execute({
     model: "gpt-5.4",
     stream: true,
     credentials: { apiKey: "cc_test_key" },
@@ -254,7 +260,9 @@ test("Command Code data: SSE lines aggregate into non-stream ChatCompletion JSON
       { sse: true }
     );
 
-  const { response } = await getExecutor("command-code").execute({
+  const { response } = await (
+    await getExecutor("command-code")
+  ).execute({
     model: "gpt-5.4-mini",
     stream: false,
     credentials: { apiKey: "cc_test_key" },
@@ -274,7 +282,9 @@ test("Command Code data: SSE lines aggregate into non-stream ChatCompletion JSON
 test("Command Code executor surfaces upstream and streamed errors", async () => {
   globalThis.fetch = async () =>
     new Response("bad key", { status: 401, statusText: "Unauthorized" });
-  const upstreamFailure = await getExecutor("command-code").execute({
+  const upstreamFailure = await (
+    await getExecutor("command-code")
+  ).execute({
     model: "gpt-5.4-mini",
     stream: false,
     credentials: { apiKey: "cc_test_key" },
@@ -285,7 +295,9 @@ test("Command Code executor surfaces upstream and streamed errors", async () => 
 
   globalThis.fetch = async () => commandCodeStream([{ type: "error", error: { message: "boom" } }]);
   await assert.rejects(async () => {
-    await getExecutor("command-code").execute({
+    await (
+      await getExecutor("command-code")
+    ).execute({
       model: "gpt-5.4-mini",
       stream: false,
       credentials: { apiKey: "cc_test_key" },
@@ -304,7 +316,9 @@ test("Command Code executor caps max_tokens to the registered per-model limit (G
   // GLM-5 and GLM-5.1 are registered with maxOutputTokens: 131072.
   // Without per-model capping, the upstream rejects with
   // "限制数值范围[1,131072]".
-  await getExecutor("command-code").execute({
+  await (
+    await getExecutor("command-code")
+  ).execute({
     model: "zai-org/GLM-5.1",
     stream: false,
     credentials: { apiKey: "cc_test_key" },
@@ -321,7 +335,9 @@ test("Command Code executor caps max_tokens to the registered per-model limit (D
   };
 
   // DeepSeek v4 pro is registered with maxOutputTokens: 384000.
-  await getExecutor("command-code").execute({
+  await (
+    await getExecutor("command-code")
+  ).execute({
     model: "deepseek/deepseek-v4-pro",
     stream: false,
     credentials: { apiKey: "cc_test_key" },
@@ -337,7 +353,9 @@ test("Command Code executor honors a smaller client-provided max_tokens under th
     return commandCodeStream([{ type: "text-delta", text: "ok" }, { type: "finish" }]);
   };
 
-  await getExecutor("command-code").execute({
+  await (
+    await getExecutor("command-code")
+  ).execute({
     model: "zai-org/GLM-5.1",
     stream: false,
     credentials: { apiKey: "cc_test_key" },
@@ -357,7 +375,9 @@ test("Command Code non-stream aggregation throws when the final error event lack
     );
 
   await assert.rejects(async () => {
-    await getExecutor("command-code").execute({
+    await (
+      await getExecutor("command-code")
+    ).execute({
       model: "gpt-5.4-mini",
       stream: false,
       credentials: { apiKey: "cc_test_key" },
