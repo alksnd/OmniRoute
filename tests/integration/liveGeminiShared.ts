@@ -4,6 +4,7 @@
  * Shared utilities for live Gemini workload tests (streaming + non-streaming).
  * Import from here to reuse payload generators without duplicating code.
  */
+import assert from "node:assert/strict";
 
 export const API_KEY = process.env.OMNIROUTE_API_KEY;
 export const BASE_URL = process.env.OMNIROUTE_URL || "http://localhost:3000";
