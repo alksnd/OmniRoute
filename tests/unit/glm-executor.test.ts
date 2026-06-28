@@ -129,10 +129,10 @@ test("GlmExecutor normalizes GLM coding and Anthropic URLs without duplicating e
   );
 });
 
-test("GlmExecutor separates OpenAI-compatible coding headers from Anthropic headers", () => {
-  assert.equal(getExecutor("glm") instanceof GlmExecutor, true);
-  assert.equal(getExecutor("glm-cn") instanceof GlmExecutor, true);
-  assert.equal(getExecutor("glmt") instanceof GlmExecutor, true);
+test("GlmExecutor separates OpenAI-compatible coding headers from Anthropic headers", async () => {
+  assert.equal((await getExecutor("glm")) instanceof GlmExecutor, true);
+  assert.equal((await getExecutor("glm-cn")) instanceof GlmExecutor, true);
+  assert.equal((await getExecutor("glmt")) instanceof GlmExecutor, true);
 
   const executor = new GlmExecutor("glm");
   const codingHeaders = executor.buildHeaders(
@@ -650,9 +650,15 @@ test("GlmExecutor defaults GLM-5.2+ max_tokens to 131072 when the client omits i
   const executor = new GlmExecutor("glm");
   const body = { messages: [{ role: "user", content: "hi" }] };
 
-  const transformed = executor.transformForTransport("glm-5.2", body, false, {
-    apiKey: "glm-key",
-  }, "openai") as any;
+  const transformed = executor.transformForTransport(
+    "glm-5.2",
+    body,
+    false,
+    {
+      apiKey: "glm-key",
+    },
+    "openai"
+  ) as any;
 
   assert.equal((body as any).max_tokens, undefined, "caller body must not be mutated");
   assert.equal(transformed.max_tokens, 131072);
@@ -662,9 +668,15 @@ test("GlmExecutor preserves a client-supplied max_tokens for GLM-5.2+ (no overri
   const executor = new GlmExecutor("glm");
   const body = { messages: [{ role: "user", content: "hi" }], max_tokens: 4096 };
 
-  const transformed = executor.transformForTransport("glm-5.2", body, false, {
-    apiKey: "glm-key",
-  }, "openai") as any;
+  const transformed = executor.transformForTransport(
+    "glm-5.2",
+    body,
+    false,
+    {
+      apiKey: "glm-key",
+    },
+    "openai"
+  ) as any;
 
   assert.equal(transformed.max_tokens, 4096);
 });
@@ -673,9 +685,15 @@ test("GlmExecutor does NOT bump max_tokens for non-thinking GLM (glm-4.6)", () =
   const executor = new GlmExecutor("glm");
   const body = { messages: [{ role: "user", content: "hi" }] };
 
-  const transformed = executor.transformForTransport("glm-4.6", body, false, {
-    apiKey: "glm-key",
-  }, "openai") as any;
+  const transformed = executor.transformForTransport(
+    "glm-4.6",
+    body,
+    false,
+    {
+      apiKey: "glm-key",
+    },
+    "openai"
+  ) as any;
 
   // Stays at the generic GLM default (16_384) — never the 131072 thinking budget.
   assert.notEqual(transformed.max_tokens, 131072);

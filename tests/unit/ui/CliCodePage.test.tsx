@@ -62,17 +62,8 @@ vi.mock("@/shared/components", () => ({
     </button>
   ),
   CardSkeleton: () => <div data-testid="card-skeleton" />,
-  Input: ({
-    placeholder,
-    value,
-    onChange,
-  }: React.InputHTMLAttributes<HTMLInputElement>) => (
-    <input
-      data-testid="search-input"
-      placeholder={placeholder}
-      value={value}
-      onChange={onChange}
-    />
+  Input: ({ placeholder, value, onChange }: React.InputHTMLAttributes<HTMLInputElement>) => (
+    <input data-testid="search-input" placeholder={placeholder} value={value} onChange={onChange} />
   ),
 }));
 
@@ -111,9 +102,8 @@ globalThis.fetch = vi.fn().mockImplementation((url: string) => {
 
 // ── Import after mocks ────────────────────────────────────────────────────────
 
-const { default: CliCodePageClient } = await import(
-  "@/app/(dashboard)/dashboard/cli-code/CliCodePageClient"
-);
+const { default: CliCodePageClient } =
+  await import("@/app/(dashboard)/dashboard/cli-code/CliCodePageClient");
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
@@ -208,9 +198,7 @@ describe("CliCodePageClient", () => {
 
     await act(async () => {
       input.value = "claude";
-      input.dispatchEvent(
-        new Event("input", { bubbles: true })
-      );
+      input.dispatchEvent(new Event("input", { bubbles: true }));
       // Simulate onChange
       const syntheticEvent = {
         target: { value: "claude" },
@@ -353,11 +341,6 @@ describe("CliCodePageClient", () => {
 });
 
 // Helper wrapper (not exported) — needed only for test 3 internal use
-function TestWrapper({
-  children,
-}: {
-  children: React.ReactNode;
-  search?: string;
-}) {
+function TestWrapper({ children }: { children: React.ReactNode; search?: string }) {
   return <>{children}</>;
 }
