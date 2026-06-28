@@ -8,7 +8,128 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { skip, randomInt, sendAndValidate, CASE_BUILDERS } from "./liveGeminiShared.ts";
+import {
+  skip,
+  randomInt,
+  sendAndValidate,
+  CASE_BUILDERS,
+  type Message,
+} from "./liveGeminiShared.ts";
+
+// ── Non-streaming concurrent load — 5 parallel threads × 5 iterations ──
+
+test("[00] non-streaming: concurrent load — 5 threads × 2 iterations", { skip }, async () => {
+  const THREAD_COUNT = 5;
+  const SET_COUNT = 2;
+  const TOTAL_REQUESTS = THREAD_COUNT * SET_COUNT;
+
+  console.log(
+    `\n  Non-streaming concurrent: ${THREAD_COUNT} threads × ${SET_COUNT} iterations = ${TOTAL_REQUESTS} requests`
+  );
+
+  const start = performance.now();
+
+  const requestWindows: { cid: string; start: number; end: number }[] = [];
+  let parallelViolation: string | null = null;
+
+  const threadResults = await Promise.allSettled(
+    Array.from({ length: THREAD_COUNT }, (_, threadIdx) =>
+      (async () => {
+        const results: {
+          status: number;
+          duration: number;
+          tokens: number;
+          contentLength: number;
+          correlationId: string;
+        }[] = [];
+        for (let set = 1; set <= SET_COUNT; set++) {
+          if (parallelViolation) break;
+
+          const idx = randomInt(0, CASE_BUILDERS.length - 1);
+          const tc = CASE_BUILDERS[idx];
+          const label = `ns-t${threadIdx + 1}-i${set}: ${tc.name}`;
+          const requestStart = Date.now();
+          const r = await sendAndValidate(label, tc.build, false);
+          const requestEnd = Date.now();
+
+          const cid = r.correlationId;
+          const myWindow = { cid, start: requestStart, end: requestEnd };
+          const siblings = requestWindows.filter((w) => w.cid === cid);
+          for (const s of siblings) {
+            if (myWindow.start < s.end && s.start < myWindow.end) {
+              parallelViolation =
+                `PARALLEL REQUEST DETECTED: cid=${cid.slice(0, 12)}… ` +
+                `window [${new Date(myWindow.start).toISOString().slice(11, 23)}–${new Date(myWindow.end).toISOString().slice(11, 23)}] ` +
+                `overlaps with [${new Date(s.start).toISOString().slice(11, 23)}–${new Date(s.end).toISOString().slice(11, 23)}]`;
+              break;
+            }
+          }
+          requestWindows.push(myWindow);
+          results.push({ ...r } as any);
+        }
+        return results;
+      })()
+    )
+  );
+
+  const totalDuration = performance.now() - start;
+
+  const fulfilled = threadResults.filter((r) => r.status === "fulfilled") as PromiseFulfilledResult<
+    {
+      status: number;
+      duration: number;
+      tokens: number;
+      contentLength: number;
+      correlationId: string;
+    }[]
+  >[];
+  const rejected = threadResults.filter((r) => r.status === "rejected") as PromiseRejectedResult[];
+
+  const allResults = fulfilled.flatMap((r) => r.value);
+  const totalTokens = allResults.reduce((sum, r) => sum + r.tokens, 0);
+  const avgDuration =
+    allResults.length > 0
+      ? Math.round(allResults.reduce((s, r) => s + r.duration, 0) / allResults.length)
+      : 0;
+
+  console.log(
+    `\n  Non-streaming concurrent summary: ${fulfilled.length}/${THREAD_COUNT} threads completed | ` +
+      `${allResults.length}/${TOTAL_REQUESTS} requests succeeded | ` +
+      `${Math.round(totalDuration)}ms wall clock | ` +
+      `${avgDuration}ms avg per request | ` +
+      `${totalTokens} total tokens`
+  );
+
+  if (rejected.length > 0) {
+    for (const r of rejected) {
+      const msg = r.reason instanceof Error ? r.message : String(r.reason);
+      console.log(`    THREAD FAILED: ${msg}`);
+    }
+  }
+
+  if (parallelViolation) {
+    console.log(`\n  !! ${parallelViolation}`);
+  }
+
+  assert.ok(
+    fulfilled.length === THREAD_COUNT,
+    `expected all ${THREAD_COUNT} threads to complete, ${rejected.length} failed`
+  );
+  assert.ok(
+    allResults.length === TOTAL_REQUESTS,
+    `expected ${TOTAL_REQUESTS} total requests, got ${allResults.length}`
+  );
+  assert.ok(!parallelViolation, parallelViolation);
+
+  // Verify all correlation IDs are unique
+  const cids = allResults.map((r) => r.correlationId);
+  const uniqueCids = new Set(cids);
+  assert.equal(
+    uniqueCids.size,
+    cids.length,
+    `expected ${cids.length} unique CIDs, got ${uniqueCids.size}`
+  );
+});
 
 // ── Non-streaming sequential test ───────────────────────────────────────
 
