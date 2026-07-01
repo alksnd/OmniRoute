@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useRef } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import type { RefObject } from "react";
 import type { ProviderModelCapabilities } from "@/shared/types/modelConfig";
 import type { HeaderDraftRow } from "../providerPageHelpers";
 
@@ -8,6 +9,21 @@ export type BooleanCapabilityKey =
   | "supportsReasoning"
   | "supportsXHighEffort"
   | "supportsMaxEffort";
+
+export type CapabilityNumberKey =
+  | "contextWindow"
+  | "maxOutputTokens"
+  | "defaultThinkingBudget"
+  | "thinkingBudgetCap";
+
+export function freshCapabilityNumberDirty(): Record<CapabilityNumberKey, boolean> {
+  return {
+    contextWindow: false,
+    maxOutputTokens: false,
+    defaultThinkingBudget: false,
+    thinkingBudgetCap: false,
+  };
+}
 
 export function recordToHeaderRows(
   rec: Record<string, string>,
@@ -61,6 +77,28 @@ export function readCapabilityNumber(
   return undefined;
 }
 
+export function readConfiguredCapabilityNumber(
+  capabilities: ProviderModelCapabilities | undefined,
+  keys: readonly (keyof ProviderModelCapabilities)[],
+  options?: { allowZero?: boolean }
+): number | null | undefined {
+  if (!capabilities) return undefined;
+  const record = capabilities as Record<string, unknown>;
+  for (const key of keys) {
+    if (!Object.prototype.hasOwnProperty.call(record, key)) continue;
+    const value = record[key];
+    if (value === null) return null;
+    if (
+      typeof value === "number" &&
+      Number.isFinite(value) &&
+      (value > 0 || (options?.allowZero === true && value === 0))
+    ) {
+      return value;
+    }
+  }
+  return undefined;
+}
+
 export function stableHeaderRecordSignature(record: Record<string, string>): string {
   return JSON.stringify(
     Object.entries(record).sort(([left], [right]) => left.localeCompare(right))
@@ -91,4 +129,47 @@ export function useResetDraftCommitGuard() {
     []
   );
   return { resetDraftCommitGuardRef, beginResetDraftGuard, releaseResetDraftGuardSoon };
+}
+
+export interface PortalPanelRect {
+  top?: number;
+  bottom?: number;
+  left: number;
+  width: number;
+}
+
+export function usePopoverPortalPanelRect(
+  open: boolean,
+  triggerRef: RefObject<HTMLElement | null>
+): PortalPanelRect | null {
+  const [portalPanelRect, setPortalPanelRect] = useState<PortalPanelRect | null>(null);
+  const updatePortalPanelRect = useCallback(() => {
+    if (!open || !triggerRef.current) return;
+    const rect = triggerRef.current.getBoundingClientRect();
+    const margin = 10;
+    const width = Math.min(window.innerWidth - 2 * margin, 24 * 16);
+    let left = rect.right - width;
+    left = Math.max(margin, Math.min(left, window.innerWidth - width - margin));
+    const estimatedPanelHeight = Math.min(window.innerHeight * 0.82, 672);
+    const spaceBelow = window.innerHeight - rect.bottom - margin;
+    const spaceAbove = rect.top - margin;
+    if (spaceBelow < estimatedPanelHeight && spaceAbove > spaceBelow) {
+      setPortalPanelRect({ bottom: window.innerHeight - rect.top + 8, left, width });
+    } else {
+      setPortalPanelRect({ top: rect.bottom + 8, left, width });
+    }
+  }, [open, triggerRef]);
+
+  useLayoutEffect(() => {
+    if (!open) return;
+    updatePortalPanelRect();
+    window.addEventListener("resize", updatePortalPanelRect);
+    window.addEventListener("scroll", updatePortalPanelRect, true);
+    return () => {
+      window.removeEventListener("resize", updatePortalPanelRect);
+      window.removeEventListener("scroll", updatePortalPanelRect, true);
+    };
+  }, [open, updatePortalPanelRect]);
+
+  return portalPanelRect;
 }

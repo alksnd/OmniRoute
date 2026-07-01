@@ -83,7 +83,7 @@ export async function resolveModelAlias(alias) {
 export async function getProviderModelRoutingMeta(
   providerId: string,
   modelId: string
-): Promise<{ apiFormat?: string; targetFormat?: string; unsupportedParams?: string[] }> {
+): Promise<{ apiFormat?: string; targetFormat?: string | null; unsupportedParams?: string[] }> {
   let apiFormat: string | undefined;
   try {
     const models = await getCustomModels(providerId);
@@ -97,14 +97,21 @@ export async function getProviderModelRoutingMeta(
 
   try {
     const snapshot = getProviderModelConfigSnapshot(providerId, modelId);
+    const compat = snapshot.compat;
+    const hasTargetFormat = Boolean(
+      compat && Object.prototype.hasOwnProperty.call(compat, "targetFormat")
+    );
+    const hasUnsupportedParams = Boolean(
+      compat && Object.prototype.hasOwnProperty.call(compat, "unsupportedParams")
+    );
     return {
       ...(apiFormat ? { apiFormat } : {}),
-      ...(typeof snapshot.compat?.targetFormat === "string"
-        ? { targetFormat: snapshot.compat.targetFormat }
+      ...(hasTargetFormat &&
+      (typeof compat?.targetFormat === "string" || compat?.targetFormat === null)
+        ? { targetFormat: compat.targetFormat }
         : {}),
-      ...(Array.isArray(snapshot.compat?.unsupportedParams) &&
-      snapshot.compat.unsupportedParams.length > 0
-        ? { unsupportedParams: [...snapshot.compat.unsupportedParams] }
+      ...(hasUnsupportedParams && Array.isArray(compat?.unsupportedParams)
+        ? { unsupportedParams: [...compat.unsupportedParams] }
         : {}),
     };
   } catch {
@@ -121,16 +128,15 @@ export async function getModelInfo(modelStr) {
 
   const attachModelConfigMeta = async (info: any) => {
     if (!info?.provider || !info?.model) return info;
-    const { apiFormat, targetFormat, unsupportedParams } = await getProviderModelRoutingMeta(
-      String(info.provider),
-      String(info.model)
-    );
-    if (apiFormat || targetFormat || unsupportedParams) {
+    const meta = await getProviderModelRoutingMeta(String(info.provider), String(info.model));
+    const hasTargetFormat = Object.prototype.hasOwnProperty.call(meta, "targetFormat");
+    const hasUnsupportedParams = Object.prototype.hasOwnProperty.call(meta, "unsupportedParams");
+    if (meta.apiFormat || hasTargetFormat || hasUnsupportedParams) {
       return {
         ...info,
-        ...(apiFormat && { apiFormat }),
-        ...(targetFormat && { targetFormat }),
-        ...(unsupportedParams && { unsupportedParams }),
+        ...(meta.apiFormat && { apiFormat: meta.apiFormat }),
+        ...(hasTargetFormat ? { targetFormat: meta.targetFormat } : {}),
+        ...(hasUnsupportedParams ? { unsupportedParams: meta.unsupportedParams } : {}),
       };
     }
     return info;
@@ -161,17 +167,22 @@ export async function getModelInfo(modelStr) {
         (node) => node.prefix === prefixToCheck || node.id === prefixToCheck
       );
       if (matchedOpenAI) {
-        const { apiFormat, targetFormat, unsupportedParams } = await getProviderModelRoutingMeta(
+        const meta = await getProviderModelRoutingMeta(
           matchedOpenAI.id as string,
           parsed.model as string
+        );
+        const hasTargetFormat = Object.prototype.hasOwnProperty.call(meta, "targetFormat");
+        const hasUnsupportedParams = Object.prototype.hasOwnProperty.call(
+          meta,
+          "unsupportedParams"
         );
         return {
           provider: matchedOpenAI.id,
           model: parsed.model,
           extendedContext,
-          ...(apiFormat && { apiFormat }),
-          ...(targetFormat && { targetFormat }),
-          ...(unsupportedParams && { unsupportedParams }),
+          ...(meta.apiFormat && { apiFormat: meta.apiFormat }),
+          ...(hasTargetFormat ? { targetFormat: meta.targetFormat } : {}),
+          ...(hasUnsupportedParams ? { unsupportedParams: meta.unsupportedParams } : {}),
         };
       }
 
@@ -181,17 +192,22 @@ export async function getModelInfo(modelStr) {
         (node) => node.prefix === prefixToCheck || node.id === prefixToCheck
       );
       if (matchedAnthropic) {
-        const { apiFormat, targetFormat, unsupportedParams } = await getProviderModelRoutingMeta(
+        const meta = await getProviderModelRoutingMeta(
           matchedAnthropic.id as string,
           parsed.model as string
+        );
+        const hasTargetFormat = Object.prototype.hasOwnProperty.call(meta, "targetFormat");
+        const hasUnsupportedParams = Object.prototype.hasOwnProperty.call(
+          meta,
+          "unsupportedParams"
         );
         return {
           provider: matchedAnthropic.id,
           model: parsed.model,
           extendedContext,
-          ...(apiFormat && { apiFormat }),
-          ...(targetFormat && { targetFormat }),
-          ...(unsupportedParams && { unsupportedParams }),
+          ...(meta.apiFormat && { apiFormat: meta.apiFormat }),
+          ...(hasTargetFormat ? { targetFormat: meta.targetFormat } : {}),
+          ...(hasUnsupportedParams ? { unsupportedParams: meta.unsupportedParams } : {}),
         };
       }
     }

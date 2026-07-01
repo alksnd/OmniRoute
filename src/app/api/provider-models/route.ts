@@ -220,7 +220,8 @@ function buildAddCompatPayload(
   return {
     ...(capabilities !== undefined ? { capabilities: capabilities || undefined } : {}),
     compat: {
-      ...(typeof fields.targetFormat.value === "string"
+      ...(fields.targetFormat.present &&
+      (typeof fields.targetFormat.value === "string" || fields.targetFormat.value === null)
         ? { targetFormat: fields.targetFormat.value }
         : {}),
       ...(Array.isArray(fields.unsupportedParams.value)

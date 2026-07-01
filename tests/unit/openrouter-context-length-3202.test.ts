@@ -126,3 +126,25 @@ test("normalizeDiscoveredModels accepts provider-first capabilities and compat i
   });
   assert.equal("targetFormat" in model, false);
 });
+
+test("normalizeDiscoveredModels preserves explicit null and empty compat masks", () => {
+  const [model] = normalizeDiscoveredModels([
+    {
+      id: "vendor/null-compat",
+      targetFormat: null,
+      unsupportedParams: [],
+      capabilities: {
+        supportsVision: null,
+        supportsTools: null,
+      },
+    },
+  ]);
+
+  assert.equal(model.capabilities, undefined);
+  assert.deepEqual(model.capabilityOverrides, {
+    supportsVision: null,
+    supportsTools: null,
+  });
+  assert.equal(model.compat?.targetFormat, null);
+  assert.deepEqual(model.compat?.unsupportedParams, []);
+});

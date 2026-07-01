@@ -20,7 +20,8 @@ const TARGET_FORMAT_BADGE_I18N_KEYS: Record<string, string> = {
   antigravity: "targetFormatAntigravity",
 };
 
-export function targetFormatBadgeI18nKey(value: string): string | null {
+export function targetFormatBadgeI18nKey(value: string | null | undefined): string | null {
+  if (!value) return null;
   return TARGET_FORMAT_BADGE_I18N_KEYS[value] ?? null;
 }
 
@@ -343,7 +344,7 @@ function assignTrimmedString(out: Record<string, unknown>, key: string, value: u
 }
 
 function assignUnsupportedParamsComparable(out: Record<string, unknown>, value: unknown) {
-  if (Array.isArray(value) && value.length > 0) {
+  if (Array.isArray(value)) {
     out.unsupportedParams = value.filter(Boolean);
   }
 }
@@ -375,14 +376,36 @@ function assignRecordComparable(out: Record<string, unknown>, key: string, value
   if (nonEmptyRecord(value)) out[key] = value;
 }
 
+function readOwnCompatValue(
+  row: CompatModelRow,
+  compat: Record<string, unknown>,
+  key: "targetFormat" | "unsupportedParams"
+) {
+  if (Object.prototype.hasOwnProperty.call(row as Record<string, unknown>, key)) {
+    return (row as Record<string, unknown>)[key];
+  }
+  if (Object.prototype.hasOwnProperty.call(compat, key)) {
+    return compat[key];
+  }
+  return undefined;
+}
+
+export function ownTargetFormat(row: CompatModelRow | null | undefined): string | null | undefined {
+  if (!row || typeof row !== "object") return undefined;
+  const value = readOwnCompatValue(row, row.compat || {}, "targetFormat");
+  return typeof value === "string" || value === null ? value : undefined;
+}
+
 function modelConfigComparable(row: CompatModelRow | null | undefined) {
   if (!row) return {};
   const capabilities = modelCapabilitiesFromRow(row);
   const compat = row.compat || {};
   const out: Record<string, unknown> = {};
   if (Object.keys(capabilities).length > 0) out.capabilities = capabilities;
-  assignTrimmedString(out, "targetFormat", row.targetFormat ?? compat.targetFormat);
-  assignUnsupportedParamsComparable(out, row.unsupportedParams ?? compat.unsupportedParams);
+  const targetFormat = readOwnCompatValue(row, compat, "targetFormat");
+  if (targetFormat === null) out.targetFormat = null;
+  else assignTrimmedString(out, "targetFormat", targetFormat);
+  assignUnsupportedParamsComparable(out, readOwnCompatValue(row, compat, "unsupportedParams"));
   const normalizeToolCallId = row.normalizeToolCallId ?? compat.normalizeToolCallId;
   if (normalizeToolCallId === true) out.normalizeToolCallId = true;
   assignDeveloperRoleComparable(out, row, compat);
@@ -408,13 +431,15 @@ export function mergeModelConfigRow(
     merged.targetFormat = override.targetFormat;
     if (typeof override.targetFormat === "string" && override.targetFormat.trim()) {
       compat.targetFormat = override.targetFormat.trim();
+    } else if (override.targetFormat === null) {
+      compat.targetFormat = null;
     } else {
       delete compat.targetFormat;
     }
   }
   if (override && Object.prototype.hasOwnProperty.call(override, "unsupportedParams")) {
     merged.unsupportedParams = override.unsupportedParams;
-    if (Array.isArray(override.unsupportedParams) && override.unsupportedParams.length > 0) {
+    if (Array.isArray(override.unsupportedParams)) {
       compat.unsupportedParams = override.unsupportedParams;
     } else {
       delete compat.unsupportedParams;

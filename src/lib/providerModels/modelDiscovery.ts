@@ -44,6 +44,10 @@ function hasExplicitNull(record: JsonRecord, key: string): boolean {
   return Object.prototype.hasOwnProperty.call(record, key) && record[key] === null;
 }
 
+function hasOwnField(record: JsonRecord, key: string): boolean {
+  return Object.prototype.hasOwnProperty.call(record, key);
+}
+
 function buildTopProviderDeleteMarkers(topProvider: JsonRecord): Record<string, null> {
   const markers: Record<string, null> = {};
   if (hasExplicitNull(topProvider, "context_length")) {
@@ -219,8 +223,15 @@ export function normalizeDiscoveredModels(models: unknown): SyncedAvailableModel
       ...(typeof thinkingBudgetCap === "number" ? { thinkingBudgetCap } : {}),
       ...(interleavedField ? { interleavedField } : {}),
     };
-    const targetFormat =
-      toNonEmptyString(record.targetFormat) || toNonEmptyString(inputCompat.targetFormat);
+    const targetFormat = hasOwnField(record, "targetFormat")
+      ? record.targetFormat === null
+        ? null
+        : (toNonEmptyString(record.targetFormat) ?? undefined)
+      : hasOwnField(inputCompat, "targetFormat")
+        ? inputCompat.targetFormat === null
+          ? null
+          : (toNonEmptyString(inputCompat.targetFormat) ?? undefined)
+        : undefined;
     const unsupportedParams = Array.isArray(record.unsupportedParams)
       ? record.unsupportedParams
       : Array.isArray(inputCompat.unsupportedParams)
@@ -228,8 +239,12 @@ export function normalizeDiscoveredModels(models: unknown): SyncedAvailableModel
         : undefined;
     const compat = buildModelCompatFields({
       ...inputCompat,
-      ...(targetFormat ? { targetFormat } : {}),
-      ...(Array.isArray(unsupportedParams) && unsupportedParams.length > 0
+      ...(targetFormat !== undefined && targetFormat !== null
+        ? { targetFormat }
+        : targetFormat === null
+          ? { targetFormat: null }
+          : {}),
+      ...(Array.isArray(unsupportedParams)
         ? {
             unsupportedParams: unsupportedParams.filter((entry) => typeof entry === "string"),
           }

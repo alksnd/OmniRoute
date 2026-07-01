@@ -18,7 +18,7 @@ const providerModelsResetRoute = await import("../../src/app/api/provider-models
 type ProviderModelRow = {
   id?: string;
   name?: string;
-  targetFormat?: string;
+  targetFormat?: string | null;
   unsupportedParams?: string[];
   normalizeToolCallId?: boolean;
   preserveOpenAIDeveloperRole?: boolean;
@@ -287,6 +287,35 @@ test("provider-models PUT accepts nested provider-first compat patches", async (
     .find((model) => model.id === "claude-sonnet-4-6");
   assert.equal(override?.targetFormat, "claude");
   assert.deepEqual(override?.unsupportedParams, ["temperature", "top_p"]);
+});
+
+test("provider-models PUT persists explicit null target format and empty params overrides", async () => {
+  const response = await providerModelsRoute.PUT(
+    buildPutRequest("http://localhost/api/provider-models", {
+      provider: "claude",
+      modelId: "claude-sonnet-4-6",
+      compat: {
+        targetFormat: null,
+        unsupportedParams: [],
+      },
+    })
+  );
+  const body = await readProviderModelsBody(response);
+
+  assert.equal(response.status, 200);
+  assert.equal(body.ok, true);
+  const responseOverride = body.modelCompatOverrides.find(
+    (model) => model.id === "claude-sonnet-4-6"
+  );
+  assert.equal(responseOverride.compat.targetFormat, null);
+  assert.deepEqual(responseOverride.compat.unsupportedParams, []);
+  assert.equal("targetFormat" in responseOverride, false);
+
+  const override = modelsDb
+    .getModelCompatOverrides("claude")
+    .find((model) => model.id === "claude-sonnet-4-6");
+  assert.equal(override?.targetFormat, null);
+  assert.deepEqual(override?.unsupportedParams, []);
 });
 
 test("provider-models POST persists nested provider-first compat config", async () => {

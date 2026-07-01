@@ -145,3 +145,122 @@ test("capability aliases do not override explicit null masks in the same patch",
   assert.equal(runtime.maxInputTokens, null);
   assert.equal(runtime.thinkingBudgetCap, null);
 });
+
+test("compat null and empty-list overrides mask inherited compat metadata", async () => {
+  await modelsDb.replaceSyncedAvailableModelsForConnection("openrouter", "conn-a", [
+    {
+      id: "vendor/model-a",
+      name: "Vendor Model A",
+      source: "imported",
+      compat: {
+        targetFormat: "claude",
+        unsupportedParams: ["temperature", "top_p"],
+      },
+    },
+  ]);
+
+  modelsDb.mergeModelCompatOverride("openrouter", "vendor/model-a", {
+    targetFormat: null,
+    unsupportedParams: [],
+  });
+
+  const override = modelsDb
+    .getModelCompatOverrides("openrouter")
+    .find((model) => model.id === "vendor/model-a");
+  const snapshot = modelsDb.getProviderModelConfigSnapshot("openrouter", "vendor/model-a");
+
+  assert.equal(override?.targetFormat, null);
+  assert.deepEqual(override?.unsupportedParams, []);
+  assert.equal(snapshot.compat?.targetFormat, null);
+  assert.deepEqual(snapshot.compat?.unsupportedParams, []);
+});
+
+test("replaceCustomModels preserves incoming null capabilities and empty compat lists", async () => {
+  await modelsDb.replaceCustomModels("gemini", [
+    {
+      id: "gemini-2.5-pro",
+      name: "Gemini 2.5 Pro",
+      source: "imported",
+      capabilities: { supportsVision: null, supportsTools: null },
+      targetFormat: null,
+      unsupportedParams: [],
+    },
+  ]);
+
+  const [row] = await modelsDb.getCustomModels("gemini");
+  const snapshot = modelsDb.getProviderModelConfigSnapshot("gemini", "gemini-2.5-pro");
+  const runtime = modelCapabilities.getResolvedModelCapabilities({
+    provider: "gemini",
+    model: "gemini-2.5-pro",
+  });
+
+  assert.deepEqual(row.capabilityOverrides, {
+    supportsVision: null,
+    supportsTools: null,
+  });
+  assert.equal(row.compat?.targetFormat, null);
+  assert.deepEqual(row.compat?.unsupportedParams, []);
+  assert.deepEqual(snapshot.capabilityOverrides, {
+    supportsVision: null,
+    supportsTools: null,
+  });
+  assert.equal(snapshot.compat?.targetFormat, null);
+  assert.deepEqual(snapshot.compat?.unsupportedParams, []);
+  assert.equal(runtime.supportsVision, null);
+  assert.equal(runtime.supportsTools, null);
+});
+
+test("replaceCustomModels lets incoming empty unsupported params mask previous params", async () => {
+  await modelsDb.replaceCustomModels("openrouter", [
+    {
+      id: "vendor/replace-empty-strip",
+      name: "Replace Empty Strip",
+      source: "imported",
+      unsupportedParams: ["temperature", "top_p"],
+    },
+  ]);
+
+  await modelsDb.replaceCustomModels("openrouter", [
+    {
+      id: "vendor/replace-empty-strip",
+      name: "Replace Empty Strip",
+      source: "imported",
+      unsupportedParams: [],
+    },
+  ]);
+
+  const [row] = await modelsDb.getCustomModels("openrouter");
+  const snapshot = modelsDb.getProviderModelConfigSnapshot(
+    "openrouter",
+    "vendor/replace-empty-strip"
+  );
+
+  assert.deepEqual(row.compat?.unsupportedParams, []);
+  assert.deepEqual(snapshot.compat?.unsupportedParams, []);
+});
+
+test("synced model normalization preserves null target and empty unsupported params", async () => {
+  await modelsDb.replaceSyncedAvailableModelsForConnection("openrouter", "conn-a", [
+    {
+      id: "vendor/synced-null-compat",
+      name: "Synced Null Compat",
+      source: "imported",
+      capabilities: { supportsVision: null },
+      targetFormat: null,
+      unsupportedParams: [],
+    },
+  ]);
+
+  const [model] = await modelsDb.getSyncedAvailableModelsForConnection("openrouter", "conn-a");
+  const snapshot = modelsDb.getProviderModelConfigSnapshot(
+    "openrouter",
+    "vendor/synced-null-compat"
+  );
+
+  assert.deepEqual(model.capabilityOverrides, { supportsVision: null });
+  assert.equal(model.compat?.targetFormat, null);
+  assert.deepEqual(model.compat?.unsupportedParams, []);
+  assert.deepEqual(snapshot.capabilityOverrides, { supportsVision: null });
+  assert.equal(snapshot.compat?.targetFormat, null);
+  assert.deepEqual(snapshot.compat?.unsupportedParams, []);
+});

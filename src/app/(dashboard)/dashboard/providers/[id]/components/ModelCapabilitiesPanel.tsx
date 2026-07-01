@@ -12,7 +12,6 @@ export interface CapabilityNumberControl {
   value: string;
   setValue: (value: string) => void;
   commit: () => void;
-  resolvedLabel: string;
 }
 
 interface CapabilityBooleanControl {
@@ -120,9 +119,6 @@ function CapabilityNumberRow({
         disabled={disabled}
         className="h-9 w-full rounded-lg border border-zinc-200 bg-white px-2 text-xs text-text-main focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/30 dark:border-zinc-600 dark:bg-zinc-900"
       />
-      <span className="mt-1 block truncate text-[10px] text-text-muted">
-        {control.resolvedLabel}
-      </span>
     </label>
   );
 }

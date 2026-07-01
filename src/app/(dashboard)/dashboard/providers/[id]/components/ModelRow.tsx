@@ -16,7 +16,7 @@ import {
   normalizeModelCatalogSource,
 } from "@/shared/utils/modelCatalogSearch";
 import { providerText } from "../providerPageHelpers";
-import { modelCapabilitiesFromRow } from "../modelConfigHelpers";
+import { modelCapabilitiesFromRow, ownTargetFormat } from "../modelConfigHelpers";
 import type {
   ProviderModelCapabilities,
   ProviderModelCapabilitiesPatch,
@@ -496,7 +496,9 @@ export default function ModelRow({
           getUpstreamHeadersRecord={getUpstreamHeadersRecord}
           capabilities={capabilities || modelCapabilitiesFromRow(model)}
           configuredCapabilities={configuredCapabilities ?? {}}
-          targetFormat={targetFormat ?? model.compat?.targetFormat ?? model.targetFormat ?? null}
+          targetFormat={
+            targetFormat !== undefined ? targetFormat : (ownTargetFormat(model) ?? null)
+          }
           configuredTargetFormat={configuredTargetFormat}
           unsupportedParams={
             unsupportedParams || model.compat?.unsupportedParams || model.unsupportedParams || []

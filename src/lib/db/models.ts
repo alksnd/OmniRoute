@@ -88,6 +88,10 @@ function normalizeStringList(value: unknown, sort = false): string[] | undefined
   return sort ? list.sort() : list;
 }
 
+function hasOwnField(record: JsonRecord, key: string): boolean {
+  return Object.prototype.hasOwnProperty.call(record, key);
+}
+
 function getSyncedModelIdentity(record: JsonRecord): { id: string; name: string } | null {
   const id =
     toNonEmptyString(record.id) || toNonEmptyString(record.name) || toNonEmptyString(record.model);
@@ -532,8 +536,10 @@ export async function replaceCustomModels(
     supportsXHighEffort?: boolean;
     supportsMaxEffort?: boolean;
     capabilities?: ProviderModelCapabilities;
+    capabilityOverrides?: ProviderModelCapabilitiesPatch;
     unsupportedParams?: string[];
-    targetFormat?: string;
+    targetFormat?: string | null;
+    compat?: ProviderModelConfig["compat"];
   }>,
   { allowEmpty = false }: { allowEmpty?: boolean } = {}
 ) {
@@ -560,21 +566,24 @@ export async function replaceCustomModels(
     const capabilities = incomingCapabilities || previousCapabilities;
     const capabilityOverrides = {
       ...asRecord((prev as any)?.capabilityOverrides),
-      ...asRecord((m as any)?.capabilityOverrides),
+      ...buildTokenLimitDeleteMarkers(m as JsonRecord),
     };
+    const hasIncomingTargetFormat = hasOwnField(m as JsonRecord, "targetFormat");
+    const hasPreviousTargetFormat = prev ? hasOwnField(prev, "targetFormat") : false;
+    const hasIncomingUnsupportedParams = Array.isArray(m.unsupportedParams);
+    const hasPreviousUnsupportedParams = Array.isArray((prev as any)?.unsupportedParams);
     const compat = buildModelCompatFields({
       ...asRecord(prev?.compat),
       ...(prev ? buildCompatConfigFromRow(prev) : {}),
       ...asRecord((m as JsonRecord).compat),
-      ...(m.targetFormat
+      ...(hasIncomingTargetFormat
         ? { targetFormat: m.targetFormat }
-        : (prev as any)?.targetFormat
+        : hasPreviousTargetFormat
           ? { targetFormat: (prev as any).targetFormat }
           : {}),
-      ...(Array.isArray(m.unsupportedParams) && m.unsupportedParams.length > 0
+      ...(hasIncomingUnsupportedParams
         ? { unsupportedParams: m.unsupportedParams }
-        : Array.isArray((prev as any)?.unsupportedParams) &&
-            (prev as any).unsupportedParams.length > 0
+        : hasPreviousUnsupportedParams
           ? { unsupportedParams: (prev as any).unsupportedParams }
           : {}),
     });
@@ -659,6 +668,8 @@ export interface SyncedAvailableModel {
   description?: string;
   capabilities?: ProviderModelCapabilities;
   capabilityOverrides?: ProviderModelCapabilitiesPatch;
+  targetFormat?: string | null;
+  unsupportedParams?: string[];
   compat?: ProviderModelConfig["compat"];
 }
 
@@ -672,13 +683,19 @@ function normalizeSyncedAvailableModel(model: unknown): SyncedAvailableModel | n
   if (!identity) return null;
   const capabilities = normalizeModelCapabilitiesFromRow(record);
   const capabilityOverrides = buildTokenLimitDeleteMarkers(record);
-  const targetFormat = toNonEmptyString(record.targetFormat);
+  const targetFormat = hasOwnField(record, "targetFormat")
+    ? record.targetFormat === null
+      ? null
+      : (toNonEmptyString(record.targetFormat) ?? undefined)
+    : undefined;
   const supportedEndpoints = normalizeStringList(record.supportedEndpoints, true);
   const unsupportedParams = normalizeStringList(record.unsupportedParams);
   const compat = buildModelCompatFields({
     ...asRecord(record.compat),
-    ...(targetFormat ? { targetFormat } : {}),
-    ...(unsupportedParams?.length ? { unsupportedParams } : {}),
+    ...(targetFormat !== undefined ? { targetFormat } : {}),
+    ...(Array.isArray(record.unsupportedParams)
+      ? { unsupportedParams: unsupportedParams || [] }
+      : {}),
   });
 
   const normalized: JsonRecord = {
@@ -1020,10 +1037,14 @@ export async function updateCustomModel(
     nextCompat.normalizeToolCallId = Boolean(updates.normalizeToolCallId);
   }
   if (Object.prototype.hasOwnProperty.call(updates, "targetFormat")) {
-    const targetFormat =
-      typeof updates.targetFormat === "string" ? updates.targetFormat.trim() : "";
-    if (targetFormat) nextCompat.targetFormat = targetFormat;
-    else delete nextCompat.targetFormat;
+    if (updates.targetFormat === null) {
+      nextCompat.targetFormat = null;
+    } else {
+      const targetFormat =
+        typeof updates.targetFormat === "string" ? updates.targetFormat.trim() : "";
+      if (targetFormat) nextCompat.targetFormat = targetFormat;
+      else delete nextCompat.targetFormat;
+    }
   }
   if (Object.prototype.hasOwnProperty.call(updates, "capabilities")) {
     if (updates.capabilities === null) {
@@ -1056,8 +1077,7 @@ export async function updateCustomModel(
             .filter(Boolean)
         )
       );
-      if (params.length > 0) nextCompat.unsupportedParams = params;
-      else delete nextCompat.unsupportedParams;
+      nextCompat.unsupportedParams = params;
     } else {
       delete nextCompat.unsupportedParams;
     }

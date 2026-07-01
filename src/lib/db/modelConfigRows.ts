@@ -62,9 +62,15 @@ export function clearLegacyCompatFields(target: JsonRecord): void {
 
 export function buildModelCompatFields(compat: JsonRecord): JsonRecord {
   const fields: JsonRecord = {};
-  const targetFormat = typeof compat.targetFormat === "string" ? compat.targetFormat.trim() : "";
-  if (targetFormat) fields.targetFormat = targetFormat;
-  if (Array.isArray(compat.unsupportedParams)) {
+  if (Object.prototype.hasOwnProperty.call(compat, "targetFormat")) {
+    const targetFormat = typeof compat.targetFormat === "string" ? compat.targetFormat.trim() : "";
+    if (targetFormat) fields.targetFormat = targetFormat;
+    else if (compat.targetFormat === null) fields.targetFormat = null;
+  }
+  if (
+    Object.prototype.hasOwnProperty.call(compat, "unsupportedParams") &&
+    Array.isArray(compat.unsupportedParams)
+  ) {
     const unsupportedParams = Array.from(
       new Set(
         compat.unsupportedParams
@@ -72,7 +78,7 @@ export function buildModelCompatFields(compat: JsonRecord): JsonRecord {
           .filter(Boolean)
       )
     );
-    if (unsupportedParams.length > 0) fields.unsupportedParams = unsupportedParams;
+    fields.unsupportedParams = unsupportedParams;
   }
   if (typeof compat.normalizeToolCallId === "boolean") {
     fields.normalizeToolCallId = compat.normalizeToolCallId;

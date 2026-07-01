@@ -25,6 +25,7 @@ import {
   effectiveModelCapabilitiesFromRows,
   hasModelConfigOverride,
   modelCapabilitiesFromRow,
+  ownTargetFormat,
   shouldUseRowModelConfig,
 } from "../modelConfigHelpers";
 import ModelRow, { ModelVisibilityToolbar } from "./ModelRow";
@@ -491,12 +492,10 @@ export default function ProviderModelsSection({
             model,
             override
           );
+          const overrideTargetFormat = ownTargetFormat(override);
+          const modelTargetFormat = ownTargetFormat(model);
           const effectiveTargetFormat =
-            override?.targetFormat ??
-            override?.compat?.targetFormat ??
-            model.compat?.targetFormat ??
-            model.targetFormat ??
-            null;
+            overrideTargetFormat !== undefined ? overrideTargetFormat : (modelTargetFormat ?? null);
           const effectiveUnsupportedParams =
             ownUnsupportedParams(override) ??
             ownUnsupportedParams(model) ??
@@ -509,9 +508,8 @@ export default function ProviderModelsSection({
             shouldUseRowModelConfig(model)
           );
           const configuredCapabilities = modelCapabilitiesFromRow(configuredConfig);
-          const configuredTargetFormat =
-            configuredConfig?.compat?.targetFormat ?? configuredConfig?.targetFormat ?? null;
-          const configuredUnsupportedParams = ownUnsupportedParams(configuredConfig) ?? [];
+          const configuredTargetFormat = ownTargetFormat(configuredConfig);
+          const configuredUnsupportedParams = ownUnsupportedParams(configuredConfig);
           return (
             <ModelRow
               key={model.id}

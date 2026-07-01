@@ -40,7 +40,7 @@ export type ModelCompatByProtocol = Partial<
 >;
 
 export interface ProviderModelCompatConfig {
-  targetFormat?: string;
+  targetFormat?: string | null;
   unsupportedParams?: readonly string[];
   strip?: readonly string[];
   normalizeToolCallId?: boolean;

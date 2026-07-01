@@ -77,6 +77,12 @@ function setTextareaValue(textarea: HTMLTextAreaElement, value: string) {
   textarea.dispatchEvent(new Event("input", { bubbles: true }));
 }
 
+function setSelectValue(select: HTMLSelectElement, value: string) {
+  const valueSetter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value")?.set;
+  valueSetter?.call(select, value);
+  select.dispatchEvent(new Event("change", { bubbles: true }));
+}
+
 describe("Compatible and passthrough model config popovers", () => {
   let container: HTMLElement;
   let root: ReturnType<typeof createRoot>;
@@ -314,5 +320,103 @@ describe("Compatible and passthrough model config popovers", () => {
     expect(textarea?.value).toBe("temperature");
     expect(onCapabilitiesPatch).not.toHaveBeenCalled();
     expect(onModelConfigPatch).not.toHaveBeenCalled();
+  });
+
+  it("does not write a boolean capability override when clicking the effective value", async () => {
+    const onCapabilitiesPatch = vi.fn();
+
+    await act(async () => {
+      root.render(
+        <ModelCompatPopover
+          t={(key) => key}
+          effectiveModelNormalize={() => false}
+          effectiveModelPreserveDeveloper={() => true}
+          getUpstreamHeadersRecord={() => ({})}
+          capabilities={{ supportsVision: true }}
+          onCapabilitiesPatch={onCapabilitiesPatch}
+          onCompatPatch={vi.fn()}
+        />
+      );
+    });
+    await openFirstCompatPopover();
+
+    await act(async () => {
+      document.querySelector<HTMLButtonElement>('button[aria-label="Vision: true"]')?.click();
+      await Promise.resolve();
+    });
+    expect(onCapabilitiesPatch).not.toHaveBeenCalled();
+
+    await act(async () => {
+      document.querySelector<HTMLButtonElement>('button[aria-label="Vision: false"]')?.click();
+      await Promise.resolve();
+    });
+    expect(onCapabilitiesPatch).toHaveBeenCalledWith({ supportsVision: false });
+  });
+
+  it("shows effective metadata in editable controls without saving unchanged values", async () => {
+    const onModelConfigPatch = vi.fn();
+
+    await act(async () => {
+      root.render(
+        <ModelCompatPopover
+          t={(key) => key}
+          effectiveModelNormalize={() => false}
+          effectiveModelPreserveDeveloper={() => true}
+          getUpstreamHeadersRecord={() => ({})}
+          targetFormat="claude"
+          unsupportedParams={["temperature", "top_p"]}
+          onModelConfigPatch={onModelConfigPatch}
+          onCompatPatch={vi.fn()}
+        />
+      );
+    });
+    await openFirstCompatPopover();
+
+    const targetFormatSelect = getTargetFormatSelect();
+    const textarea = document.body.querySelector<HTMLTextAreaElement>("textarea");
+    expect(targetFormatSelect?.value).toBe("claude");
+    expect(textarea?.value).toBe("temperature\ntop_p");
+
+    await act(async () => {
+      setSelectValue(targetFormatSelect!, "claude");
+      textarea?.dispatchEvent(new FocusEvent("focusout", { bubbles: true }));
+      await Promise.resolve();
+    });
+    expect(onModelConfigPatch).not.toHaveBeenCalled();
+
+    await act(async () => {
+      setSelectValue(targetFormatSelect!, "");
+      await Promise.resolve();
+    });
+    expect(onModelConfigPatch).toHaveBeenCalledWith({ targetFormat: null });
+  });
+
+  it("edits effective unsupported params from the textarea without a configured override", async () => {
+    const onModelConfigPatch = vi.fn();
+
+    await act(async () => {
+      root.render(
+        <ModelCompatPopover
+          t={(key) => key}
+          effectiveModelNormalize={() => false}
+          effectiveModelPreserveDeveloper={() => true}
+          getUpstreamHeadersRecord={() => ({})}
+          unsupportedParams={["temperature", "top_p"]}
+          onModelConfigPatch={onModelConfigPatch}
+          onCompatPatch={vi.fn()}
+        />
+      );
+    });
+    await openFirstCompatPopover();
+
+    const textarea = document.body.querySelector<HTMLTextAreaElement>("textarea");
+    expect(textarea?.value).toBe("temperature\ntop_p");
+
+    await act(async () => {
+      setTextareaValue(textarea!, "top_p");
+      textarea?.dispatchEvent(new FocusEvent("focusout", { bubbles: true }));
+      await Promise.resolve();
+    });
+    expect(onModelConfigPatch).toHaveBeenCalledWith({ unsupportedParams: ["top_p"] });
   });
 });

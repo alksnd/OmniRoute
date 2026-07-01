@@ -101,7 +101,7 @@ export type CompatModelRow = {
   unsupportedParams?: string[];
   upstreamHeaders?: Record<string, string>;
   compatByProtocol?: CompatByProtocolMap;
-  /** #2905: per-model upstream wire-format override. */ targetFormat?: string;
+  /** #2905: per-model upstream wire-format override. */ targetFormat?: string | null;
   baseline?: CompatModelRow;
 };
 

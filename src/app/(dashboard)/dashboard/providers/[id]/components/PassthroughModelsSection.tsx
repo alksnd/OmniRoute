@@ -35,6 +35,7 @@ import {
   effectiveModelCapabilitiesFromRows,
   hasModelConfigOverride,
   modelCapabilitiesFromRow,
+  ownTargetFormat,
   shouldUseRowModelConfig,
 } from "../modelConfigHelpers";
 import { ModelVisibilityToolbar, type ModelCompatSavePatch } from "./ModelRow";
@@ -253,9 +254,9 @@ export default function PassthroughModelsSection({
       capabilities: ProviderModelCapabilities;
       configuredCapabilities: ProviderModelCapabilities;
       targetFormat: string | null;
-      configuredTargetFormat: string | null;
+      configuredTargetFormat?: string | null;
       unsupportedParams: string[];
-      configuredUnsupportedParams: string[];
+      configuredUnsupportedParams?: string[];
       hasModelConfigOverride: boolean;
     }> = [];
     const seenModelIds = new Set<string>();
@@ -276,6 +277,8 @@ export default function PassthroughModelsSection({
         override,
         includeModelConfig || shouldUseRowModelConfig(model)
       );
+      const overrideTargetFormat = ownTargetFormat(override);
+      const modelTargetFormat = ownTargetFormat(model);
       rows.push({
         modelId: model.id,
         fullModel,
@@ -291,15 +294,10 @@ export default function PassthroughModelsSection({
         capabilities: effectiveModelCapabilitiesFromRows(providerId, model.id, model, override),
         configuredCapabilities: modelCapabilitiesFromRow(editableConfig),
         targetFormat:
-          override?.targetFormat ??
-          override?.compat?.targetFormat ??
-          model.compat?.targetFormat ??
-          model.targetFormat ??
-          null,
-        configuredTargetFormat:
-          editableConfig?.compat?.targetFormat ?? editableConfig?.targetFormat ?? null,
+          overrideTargetFormat !== undefined ? overrideTargetFormat : (modelTargetFormat ?? null),
+        configuredTargetFormat: ownTargetFormat(editableConfig),
         unsupportedParams: ownUnsupportedParams(override) ?? ownUnsupportedParams(model) ?? [],
-        configuredUnsupportedParams: ownUnsupportedParams(editableConfig) ?? [],
+        configuredUnsupportedParams: ownUnsupportedParams(editableConfig),
         hasModelConfigOverride: hasModelConfigOverride(model, override),
       });
       seenModelIds.add(model.id);
@@ -329,6 +327,8 @@ export default function PassthroughModelsSection({
         override,
         Boolean(customModel) || shouldUseRowModelConfig(baseModel)
       );
+      const overrideTargetFormat = ownTargetFormat(override);
+      const baseTargetFormat = ownTargetFormat(baseModel);
       rows.push({
         modelId,
         fullModel: fmStr,
@@ -344,15 +344,10 @@ export default function PassthroughModelsSection({
         capabilities: effectiveModelCapabilitiesFromRows(providerId, modelId, baseModel, override),
         configuredCapabilities: modelCapabilitiesFromRow(editableConfig),
         targetFormat:
-          override?.targetFormat ??
-          override?.compat?.targetFormat ??
-          baseModel.compat?.targetFormat ??
-          baseModel.targetFormat ??
-          null,
-        configuredTargetFormat:
-          editableConfig?.compat?.targetFormat ?? editableConfig?.targetFormat ?? null,
+          overrideTargetFormat !== undefined ? overrideTargetFormat : (baseTargetFormat ?? null),
+        configuredTargetFormat: ownTargetFormat(editableConfig),
         unsupportedParams: ownUnsupportedParams(override) ?? ownUnsupportedParams(baseModel) ?? [],
-        configuredUnsupportedParams: ownUnsupportedParams(editableConfig) ?? [],
+        configuredUnsupportedParams: ownUnsupportedParams(editableConfig),
         hasModelConfigOverride: hasModelConfigOverride(customModel, override),
       });
       seenModelIds.add(modelId);

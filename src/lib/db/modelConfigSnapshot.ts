@@ -129,8 +129,12 @@ export function getProviderModelConfigSnapshot(
   const capabilities = mergeSnapshotCapabilities(base, rawOverrideCapabilities);
   const compat = {
     ...(base ? buildCompatConfigFromRow(base) : {}),
-    ...(override?.targetFormat ? { targetFormat: override.targetFormat } : {}),
-    ...(Array.isArray(override?.unsupportedParams)
+    ...(override && Object.prototype.hasOwnProperty.call(override, "targetFormat")
+      ? { targetFormat: override.targetFormat }
+      : {}),
+    ...(override &&
+    Object.prototype.hasOwnProperty.call(override, "unsupportedParams") &&
+    Array.isArray(override.unsupportedParams)
       ? { unsupportedParams: override.unsupportedParams }
       : {}),
   };

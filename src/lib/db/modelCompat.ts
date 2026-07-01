@@ -42,7 +42,7 @@ export type CompatByProtocolMap = Partial<Record<ModelCompatProtocolKey, ModelCo
 export type ModelCompatOverride = {
   id: string;
   capabilities?: ProviderModelCapabilitiesPatch;
-  targetFormat?: string;
+  targetFormat?: string | null;
   unsupportedParams?: string[];
   normalizeToolCallId?: boolean;
   preserveOpenAIDeveloperRole?: boolean;
@@ -328,6 +328,10 @@ function applyTargetFormatPatch(
   next: ModelCompatOverride,
   value: ModelCompatPatch["targetFormat"]
 ) {
+  if (value === null) {
+    next.targetFormat = null;
+    return;
+  }
   const targetFormat = typeof value === "string" ? value.trim() : "";
   if (targetFormat) next.targetFormat = targetFormat;
   else delete next.targetFormat;
@@ -344,9 +348,11 @@ function applyUnsupportedParamsPatch(
   next: ModelCompatOverride,
   value: ModelCompatPatch["unsupportedParams"]
 ) {
-  const params = normalizeUnsupportedParams(value);
-  if (params.length > 0) next.unsupportedParams = params;
-  else delete next.unsupportedParams;
+  if (Array.isArray(value)) {
+    next.unsupportedParams = normalizeUnsupportedParams(value);
+  } else {
+    delete next.unsupportedParams;
+  }
 }
 
 function applyPreserveDeveloperPatch(
@@ -384,8 +390,8 @@ function shouldKeepCompatOverride(next: ModelCompatOverride): boolean {
     next.normalizeToolCallId ||
     Object.prototype.hasOwnProperty.call(next, "preserveOpenAIDeveloperRole") ||
     modelCapabilitiesHasEntries(next.capabilities) ||
-    (typeof next.targetFormat === "string" && next.targetFormat.length > 0) ||
-    (Array.isArray(next.unsupportedParams) && next.unsupportedParams.length > 0) ||
+    Object.prototype.hasOwnProperty.call(next, "targetFormat") ||
+    Object.prototype.hasOwnProperty.call(next, "unsupportedParams") ||
     Object.prototype.hasOwnProperty.call(next, "isHidden") ||
     Object.prototype.hasOwnProperty.call(next, "isDeleted") ||
     compatByProtocolHasEntries(next.compatByProtocol) ||

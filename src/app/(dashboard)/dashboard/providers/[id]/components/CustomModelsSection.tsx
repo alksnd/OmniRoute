@@ -21,6 +21,7 @@ import {
   hasModelConfigOverride,
   mergeModelConfigRow,
   modelCapabilitiesFromRow,
+  ownTargetFormat,
   targetFormatBadgeI18nKey,
 } from "../modelConfigHelpers";
 import {
@@ -87,9 +88,9 @@ export default function CustomModelsSection({
   const customMap = useMemo(() => buildCompatMap(customModels), [customModels]);
   const overrideMap = useMemo(() => buildCompatMap(modelCompatOverrides), [modelCompatOverrides]);
   const capabilityChoiceLabels = {
-    unknownLabel: providerText(t, "modelCapabilityUnknown", "Unknown"),
-    yesLabel: providerText(t, "modelCapabilityYes", "Supported"),
-    noLabel: providerText(t, "modelCapabilityNo", "Unsupported"),
+    unknownLabel: "null",
+    yesLabel: "true",
+    noLabel: "false",
   };
 
   const fetchCustomModels = useCallback(async () => {
@@ -218,7 +219,7 @@ export default function CustomModelsSection({
         ? model.supportedEndpoints
         : ["chat"]
     );
-    setEditingTargetFormat(model.compat?.targetFormat || model.targetFormat || "");
+    setEditingTargetFormat(ownTargetFormat(model) || "");
   };
 
   const cancelEdit = () => {
@@ -603,16 +604,8 @@ export default function CustomModelsSection({
                             override
                           )}
                           configuredCapabilities={modelCapabilitiesFromRow(effectiveConfig)}
-                          targetFormat={
-                            effectiveConfig.compat?.targetFormat ??
-                            effectiveConfig.targetFormat ??
-                            null
-                          }
-                          configuredTargetFormat={
-                            effectiveConfig.compat?.targetFormat ??
-                            effectiveConfig.targetFormat ??
-                            null
-                          }
+                          targetFormat={ownTargetFormat(effectiveConfig) ?? null}
+                          configuredTargetFormat={ownTargetFormat(effectiveConfig)}
                           unsupportedParams={
                             effectiveConfig.compat?.unsupportedParams ||
                             effectiveConfig.unsupportedParams ||

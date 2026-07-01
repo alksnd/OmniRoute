@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useLayoutEffect, useCallback, useId, useRef } from "react";
+import { useState, useEffect, useCallback, useId, useRef } from "react";
 import { createPortal } from "react-dom";
 import { Input, Toggle } from "@/shared/components";
 import { MODEL_COMPAT_PROTOCOL_KEYS } from "@/shared/constants/modelCompat";
@@ -16,13 +16,17 @@ import {
   type HeaderDraftRow,
 } from "../providerPageHelpers";
 import {
+  freshCapabilityNumberDirty,
   readCapabilityBoolean,
   readCapabilityNumber,
   readConfiguredCapabilityBoolean,
+  readConfiguredCapabilityNumber,
   recordToHeaderRows,
   stableHeaderRecordSignature,
+  usePopoverPortalPanelRect,
   useResetDraftCommitGuard,
   type BooleanCapabilityKey,
+  type CapabilityNumberKey,
 } from "./modelCompatPopoverHelpers";
 import ModelCapabilitiesPanel, {
   type CapabilityMode,
@@ -67,7 +71,7 @@ export default function ModelCompatPopover({
   getUpstreamHeadersRecord,
   capabilities = {},
   configuredCapabilities,
-  targetFormat = null,
+  targetFormat,
   configuredTargetFormat,
   unsupportedParams = [],
   configuredUnsupportedParams,
@@ -92,15 +96,12 @@ export default function ModelCompatPopover({
   const [valueFocusRowId, setValueFocusRowId] = useState<string | null>(null);
   const ref = useRef<HTMLDivElement>(null);
   const panelRef = useRef<HTMLDivElement | null>(null);
-  const [portalPanelRect, setPortalPanelRect] = useState<{
-    top?: number;
-    bottom?: number;
-    left: number;
-    width: number;
-  } | null>(null);
+  const portalPanelRect = usePopoverPortalPanelRect(open, ref);
   const headerRowIdRef = useRef(0);
   const headerRowsRef = useRef<HeaderDraftRow[]>([]);
   const headerRowsDirtyRef = useRef(false);
+  const capabilityNumberDirtyRef = useRef(freshCapabilityNumberDirty());
+  const unsupportedParamsDirtyRef = useRef(false);
   const headerRowsBaselineRef = useRef<{
     protocol: string;
     record: Record<string, string>;
@@ -148,58 +149,111 @@ export default function ModelCompatPopover({
     return "unknown";
   };
 
-  const resolvedNumberLabel = (keys: readonly (keyof ProviderModelCapabilities)[]): string => {
-    const value = readCapabilityNumber(capabilities, keys, {
-      allowZero: keys.includes("defaultThinkingBudget") || keys.includes("thinkingBudgetCap"),
-    });
-    return value !== undefined
-      ? `${tx("modelCapabilityResolvedPrefix", "Resolved")}: ${value}`
-      : tx("modelCapabilityResolvedUnknown", "Resolved: unknown");
-  };
-
   const patchCapabilityMode = (key: BooleanCapabilityKey, mode: CapabilityMode) => {
     if (!onCapabilitiesPatch) return;
-    onCapabilitiesPatch({ [key]: mode === "unknown" ? null : mode === "yes" });
+    const nextValue = mode === "unknown" ? null : mode === "yes";
+    const configuredValue = readConfiguredCapabilityBoolean(configuredCapabilities, key);
+    if (configuredValue !== undefined) {
+      if (configuredValue === nextValue) return;
+    } else {
+      const effectiveValue = readCapabilityBoolean(capabilities, key);
+      if (nextValue === null ? effectiveValue === undefined : effectiveValue === nextValue) return;
+    }
+    onCapabilitiesPatch({ [key]: nextValue });
   };
 
-  const configuredContextWindow = readCapabilityNumber(configuredCapabilities, [
-    "contextWindow",
-    "maxInputTokens",
-  ]);
-  const configuredMaxOutputTokens = readCapabilityNumber(configuredCapabilities, [
-    "maxOutputTokens",
-  ]);
-  const configuredDefaultThinkingBudget = readCapabilityNumber(
-    configuredCapabilities,
-    ["defaultThinkingBudget"],
-    { allowZero: true }
-  );
-  const configuredThinkingBudgetCap = readCapabilityNumber(
-    configuredCapabilities,
-    ["thinkingBudgetCap"],
-    { allowZero: true }
-  );
-  const configuredTargetFormatValue = configuredTargetFormat ?? null;
-  const configuredUnsupportedParamsValue = configuredUnsupportedParams ?? [];
-  const configuredUnsupportedParamsDraftValue = (configuredUnsupportedParamsValue || []).join("\n");
-  const resolvedTargetFormatLabel = targetFormat
-    ? `${tx("modelCapabilityResolvedPrefix", "Resolved")}: ${targetFormat}`
-    : tx("modelCapabilityResolvedUnknown", "Resolved: unknown");
-  const noneLabel = tx("none", "None");
-  const resolvedUnsupportedParamsLabel = `${tx("modelCapabilityResolvedPrefix", "Resolved")}: ${
-    unsupportedParams.length > 0 ? unsupportedParams.join(", ") : noneLabel
-  }`;
+  const contextCapabilityKeys = ["contextWindow", "maxInputTokens"] as const;
+  const maxOutputCapabilityKeys = ["maxOutputTokens"] as const;
+  const defaultThinkingCapabilityKeys = ["defaultThinkingBudget"] as const;
+  const thinkingBudgetCapCapabilityKeys = ["thinkingBudgetCap"] as const;
+  const zeroAllowedNumberOptions = { allowZero: true };
 
-  const commitCapabilityNumber = (
-    key: "contextWindow" | "maxOutputTokens" | "defaultThinkingBudget" | "thinkingBudgetCap",
-    value: string
-  ) => {
+  const effectiveContextWindow = readCapabilityNumber(capabilities, contextCapabilityKeys);
+  const effectiveMaxOutputTokens = readCapabilityNumber(capabilities, maxOutputCapabilityKeys);
+  const effectiveDefaultThinkingBudget = readCapabilityNumber(
+    capabilities,
+    defaultThinkingCapabilityKeys,
+    zeroAllowedNumberOptions
+  );
+  const effectiveThinkingBudgetCap = readCapabilityNumber(
+    capabilities,
+    thinkingBudgetCapCapabilityKeys,
+    zeroAllowedNumberOptions
+  );
+  const configuredContextWindow = readConfiguredCapabilityNumber(
+    configuredCapabilities,
+    contextCapabilityKeys
+  );
+  const configuredMaxOutputTokens = readConfiguredCapabilityNumber(
+    configuredCapabilities,
+    maxOutputCapabilityKeys
+  );
+  const configuredDefaultThinkingBudget = readConfiguredCapabilityNumber(
+    configuredCapabilities,
+    defaultThinkingCapabilityKeys,
+    zeroAllowedNumberOptions
+  );
+  const configuredThinkingBudgetCap = readConfiguredCapabilityNumber(
+    configuredCapabilities,
+    thinkingBudgetCapCapabilityKeys,
+    zeroAllowedNumberOptions
+  );
+  const displayedContextWindow =
+    configuredContextWindow === null
+      ? undefined
+      : (effectiveContextWindow ?? configuredContextWindow);
+  const displayedMaxOutputTokens =
+    configuredMaxOutputTokens === null
+      ? undefined
+      : (effectiveMaxOutputTokens ?? configuredMaxOutputTokens);
+  const displayedDefaultThinkingBudget =
+    configuredDefaultThinkingBudget === null
+      ? undefined
+      : (effectiveDefaultThinkingBudget ?? configuredDefaultThinkingBudget);
+  const displayedThinkingBudgetCap =
+    configuredThinkingBudgetCap === null
+      ? undefined
+      : (effectiveThinkingBudgetCap ?? configuredThinkingBudgetCap);
+  const targetFormatValue =
+    targetFormat !== undefined ? (targetFormat ?? "") : (configuredTargetFormat ?? "");
+  const configuredUnsupportedParamsValue = configuredUnsupportedParams;
+  const unsupportedParamsDraftValue = (configuredUnsupportedParamsValue ?? unsupportedParams).join(
+    "\n"
+  );
+
+  const getEffectiveCapabilityNumber = (key: CapabilityNumberKey) => {
+    if (key === "contextWindow") return displayedContextWindow;
+    if (key === "maxOutputTokens") return displayedMaxOutputTokens;
+    if (key === "defaultThinkingBudget") return displayedDefaultThinkingBudget;
+    return displayedThinkingBudgetCap;
+  };
+
+  const getConfiguredCapabilityNumber = (key: CapabilityNumberKey) => {
+    if (key === "contextWindow") return configuredContextWindow;
+    if (key === "maxOutputTokens") return configuredMaxOutputTokens;
+    if (key === "defaultThinkingBudget") return configuredDefaultThinkingBudget;
+    return configuredThinkingBudgetCap;
+  };
+
+  const markCapabilityNumberDirty = (key: CapabilityNumberKey, value: string) => {
+    capabilityNumberDirtyRef.current[key] = true;
+    if (key === "contextWindow") setContextDraft(value);
+    else if (key === "maxOutputTokens") setMaxOutputDraft(value);
+    else if (key === "defaultThinkingBudget") setDefaultThinkingBudgetDraft(value);
+    else setThinkingBudgetCapDraft(value);
+  };
+
+  const commitCapabilityNumber = (key: CapabilityNumberKey, value: string) => {
     if (resetDraftCommitGuardRef.current) return;
     if (!onCapabilitiesPatch) return;
+    if (!capabilityNumberDirtyRef.current[key]) return;
     const trimmed = value.trim();
     if (!trimmed) {
+      const effectiveValue = getEffectiveCapabilityNumber(key);
+      const configuredValue = getConfiguredCapabilityNumber(key);
+      capabilityNumberDirtyRef.current[key] = false;
+      if (effectiveValue === undefined && configuredValue == null) return;
       if (key === "contextWindow") {
-        if (configuredContextWindow == null) return;
         onCapabilitiesPatch({
           contextWindow: null,
           contextLength: null,
@@ -207,14 +261,8 @@ export default function ModelCompatPopover({
           inputTokenLimit: null,
         });
       } else if (key === "maxOutputTokens") {
-        if (configuredMaxOutputTokens == null) return;
         onCapabilitiesPatch({ maxOutputTokens: null, outputTokenLimit: null });
       } else {
-        const configuredValue =
-          key === "defaultThinkingBudget"
-            ? configuredDefaultThinkingBudget
-            : configuredThinkingBudgetCap;
-        if (configuredValue == null) return;
         onCapabilitiesPatch({ [key]: null });
       }
       return;
@@ -223,15 +271,11 @@ export default function ModelCompatPopover({
     const allowsZero = key === "defaultThinkingBudget" || key === "thinkingBudgetCap";
     if (!Number.isFinite(parsed) || parsed < 0 || (!allowsZero && parsed === 0)) return;
     const nextValue = Math.trunc(parsed);
-    const currentValue =
-      key === "contextWindow"
-        ? configuredContextWindow
-        : key === "maxOutputTokens"
-          ? configuredMaxOutputTokens
-          : key === "defaultThinkingBudget"
-            ? configuredDefaultThinkingBudget
-            : configuredThinkingBudgetCap;
+    const currentValue = getConfiguredCapabilityNumber(key);
+    const effectiveValue = getEffectiveCapabilityNumber(key);
+    capabilityNumberDirtyRef.current[key] = false;
     if (currentValue === nextValue) return;
+    if (currentValue === undefined && effectiveValue === nextValue) return;
     onCapabilitiesPatch({
       ...(key === "contextWindow" ? { maxInputTokens: nextValue } : {}),
       [key]: nextValue,
@@ -241,6 +285,7 @@ export default function ModelCompatPopover({
   const commitUnsupportedParams = () => {
     if (resetDraftCommitGuardRef.current) return;
     if (!onModelConfigPatch) return;
+    if (!unsupportedParamsDirtyRef.current) return;
     const params = Array.from(
       new Set(
         unsupportedParamsDraft
@@ -249,21 +294,44 @@ export default function ModelCompatPopover({
           .filter(Boolean)
       )
     );
-    const current = Array.from(new Set(configuredUnsupportedParamsValue)).filter(Boolean);
-    if (JSON.stringify(params) === JSON.stringify(current)) return;
+    const currentConfigured = Array.from(new Set(configuredUnsupportedParamsValue || [])).filter(
+      Boolean
+    );
+    const currentEffective = Array.from(new Set(unsupportedParams)).filter(Boolean);
+    unsupportedParamsDirtyRef.current = false;
+    if (JSON.stringify(params) === JSON.stringify(currentConfigured)) return;
+    if (
+      configuredUnsupportedParamsValue === undefined &&
+      JSON.stringify(params) === JSON.stringify(currentEffective)
+    ) {
+      return;
+    }
     onModelConfigPatch({ unsupportedParams: params });
   };
 
+  const patchTargetFormat = (value: string) => {
+    if (!onModelConfigPatch) return;
+    const nextValue = value || null;
+    if (configuredTargetFormat !== undefined) {
+      if ((configuredTargetFormat ?? null) === nextValue) return;
+    } else if ((targetFormat ?? null) === nextValue) {
+      return;
+    }
+    onModelConfigPatch({ targetFormat: nextValue });
+  };
+
   const resetCapabilityDrafts = () => {
-    setContextDraft(configuredContextWindow != null ? String(configuredContextWindow) : "");
-    setMaxOutputDraft(configuredMaxOutputTokens != null ? String(configuredMaxOutputTokens) : "");
+    capabilityNumberDirtyRef.current = freshCapabilityNumberDirty();
+    unsupportedParamsDirtyRef.current = false;
+    setContextDraft(displayedContextWindow != null ? String(displayedContextWindow) : "");
+    setMaxOutputDraft(displayedMaxOutputTokens != null ? String(displayedMaxOutputTokens) : "");
     setDefaultThinkingBudgetDraft(
-      configuredDefaultThinkingBudget != null ? String(configuredDefaultThinkingBudget) : ""
+      displayedDefaultThinkingBudget != null ? String(displayedDefaultThinkingBudget) : ""
     );
     setThinkingBudgetCapDraft(
-      configuredThinkingBudgetCap != null ? String(configuredThinkingBudgetCap) : ""
+      displayedThinkingBudgetCap != null ? String(displayedThinkingBudgetCap) : ""
     );
-    setUnsupportedParamsDraft(configuredUnsupportedParamsDraftValue);
+    setUnsupportedParamsDraft(unsupportedParamsDraftValue);
   };
 
   const tryCommitHeaderRows = useCallback(
@@ -337,30 +405,32 @@ export default function ModelCompatPopover({
     let cancelled = false;
     queueMicrotask(() => {
       if (cancelled) return;
-      setContextDraft(configuredContextWindow != null ? String(configuredContextWindow) : "");
-      setMaxOutputDraft(configuredMaxOutputTokens != null ? String(configuredMaxOutputTokens) : "");
+      capabilityNumberDirtyRef.current = freshCapabilityNumberDirty();
+      setContextDraft(displayedContextWindow != null ? String(displayedContextWindow) : "");
+      setMaxOutputDraft(displayedMaxOutputTokens != null ? String(displayedMaxOutputTokens) : "");
       setDefaultThinkingBudgetDraft(
-        configuredDefaultThinkingBudget != null ? String(configuredDefaultThinkingBudget) : ""
+        displayedDefaultThinkingBudget != null ? String(displayedDefaultThinkingBudget) : ""
       );
       setThinkingBudgetCapDraft(
-        configuredThinkingBudgetCap != null ? String(configuredThinkingBudgetCap) : ""
+        displayedThinkingBudgetCap != null ? String(displayedThinkingBudgetCap) : ""
       );
     });
     return () => {
       cancelled = true;
     };
   }, [
-    configuredContextWindow,
-    configuredDefaultThinkingBudget,
-    configuredMaxOutputTokens,
-    configuredThinkingBudgetCap,
+    displayedContextWindow,
+    displayedDefaultThinkingBudget,
+    displayedMaxOutputTokens,
+    displayedThinkingBudgetCap,
     open,
   ]);
 
   useEffect(() => {
     if (!open) return;
-    setUnsupportedParamsDraft(configuredUnsupportedParamsDraftValue);
-  }, [configuredUnsupportedParamsDraftValue, open]);
+    unsupportedParamsDirtyRef.current = false;
+    setUnsupportedParamsDraft(unsupportedParamsDraftValue);
+  }, [unsupportedParamsDraftValue, open]);
 
   useEffect(() => {
     queueMicrotask(() => {
@@ -405,36 +475,6 @@ export default function ModelCompatPopover({
     return () => document.removeEventListener("mousedown", onDocClick);
   }, [open]);
 
-  const updatePortalPanelRect = useCallback(() => {
-    if (!open || !ref.current) return;
-    const rect = ref.current.getBoundingClientRect();
-    const margin = 10;
-    const width = Math.min(window.innerWidth - 2 * margin, 24 * 16);
-    let left = rect.right - width;
-    left = Math.max(margin, Math.min(left, window.innerWidth - width - margin));
-    // Estimated panel height: capped at min(82vh, 42rem=672px)
-    const estimatedPanelHeight = Math.min(window.innerHeight * 0.82, 672);
-    const spaceBelow = window.innerHeight - rect.bottom - margin;
-    const spaceAbove = rect.top - margin;
-    if (spaceBelow < estimatedPanelHeight && spaceAbove > spaceBelow) {
-      // Not enough space below — open upward
-      setPortalPanelRect({ bottom: window.innerHeight - rect.top + 8, left, width });
-    } else {
-      setPortalPanelRect({ top: rect.bottom + 8, left, width });
-    }
-  }, [open]);
-
-  useLayoutEffect(() => {
-    if (!open) return;
-    updatePortalPanelRect();
-    window.addEventListener("resize", updatePortalPanelRect);
-    window.addEventListener("scroll", updatePortalPanelRect, true);
-    return () => {
-      window.removeEventListener("resize", updatePortalPanelRect);
-      window.removeEventListener("scroll", updatePortalPanelRect, true);
-    };
-  }, [open, updatePortalPanelRect]);
-
   const panelChromeClass =
     "flex max-h-[min(82vh,42rem)] flex-col overflow-hidden rounded-xl border-2 border-zinc-200 bg-white shadow-2xl dark:border-zinc-600 dark:bg-zinc-950";
   const capabilityControls = [
@@ -454,36 +494,32 @@ export default function ModelCompatPopover({
       label: tx("modelCapabilityContext", "Context"),
       min: 1,
       value: contextDraft,
-      setValue: setContextDraft,
+      setValue: (value) => markCapabilityNumberDirty("contextWindow", value),
       commit: () => commitCapabilityNumber("contextWindow", contextDraft),
-      resolvedLabel: resolvedNumberLabel(["contextWindow", "maxInputTokens"]),
     },
     {
       id: "maxOutputTokens",
       label: tx("modelCapabilityMaxOutput", "Max output"),
       min: 1,
       value: maxOutputDraft,
-      setValue: setMaxOutputDraft,
+      setValue: (value) => markCapabilityNumberDirty("maxOutputTokens", value),
       commit: () => commitCapabilityNumber("maxOutputTokens", maxOutputDraft),
-      resolvedLabel: resolvedNumberLabel(["maxOutputTokens"]),
     },
     {
       id: "defaultThinkingBudget",
       label: tx("modelCapabilityDefaultThinkingBudget", "Default thinking"),
       min: 0,
       value: defaultThinkingBudgetDraft,
-      setValue: setDefaultThinkingBudgetDraft,
+      setValue: (value) => markCapabilityNumberDirty("defaultThinkingBudget", value),
       commit: () => commitCapabilityNumber("defaultThinkingBudget", defaultThinkingBudgetDraft),
-      resolvedLabel: resolvedNumberLabel(["defaultThinkingBudget"]),
     },
     {
       id: "thinkingBudgetCap",
       label: tx("modelCapabilityThinkingBudgetCap", "Max thinking"),
       min: 0,
       value: thinkingBudgetCapDraft,
-      setValue: setThinkingBudgetCapDraft,
+      setValue: (value) => markCapabilityNumberDirty("thinkingBudgetCap", value),
       commit: () => commitCapabilityNumber("thinkingBudgetCap", thinkingBudgetCapDraft),
-      resolvedLabel: resolvedNumberLabel(["thinkingBudgetCap"]),
     },
   ];
 
@@ -563,9 +599,9 @@ export default function ModelCompatPopover({
                   title={tx("modelCapabilitiesTitle", "Capabilities")}
                   controls={capabilityControls}
                   numberControls={numberControls}
-                  unknownLabel={tx("modelCapabilityUnknown", "Unknown")}
-                  supportedLabel={tx("modelCapabilityYes", "Supported")}
-                  unsupportedLabel={tx("modelCapabilityNo", "Unsupported")}
+                  unknownLabel="null"
+                  supportedLabel="true"
+                  unsupportedLabel="false"
                   disabled={disabled}
                   onModeChange={patchCapabilityMode}
                 />
@@ -581,12 +617,12 @@ export default function ModelCompatPopover({
                     </span>
                     <select
                       id={targetFormatSelectId}
-                      value={configuredTargetFormatValue || ""}
-                      onChange={(e) => onModelConfigPatch({ targetFormat: e.target.value || null })}
+                      value={targetFormatValue}
+                      onChange={(e) => patchTargetFormat(e.target.value)}
                       disabled={disabled}
                       className="h-9 w-full rounded-lg border border-zinc-200 bg-white px-2 text-xs text-text-main focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/30 dark:border-zinc-600 dark:bg-zinc-900"
                     >
-                      <option value="">{tx("targetFormatUnset", "No override")}</option>
+                      <option value="">null</option>
                       <option value="openai">{tx("compatProtocolOpenAI", "OpenAI")}</option>
                       <option value="openai-responses">
                         {tx("compatProtocolOpenAIResponses", "OpenAI Responses")}
@@ -597,9 +633,6 @@ export default function ModelCompatPopover({
                         {tx("targetFormatAntigravity", "Antigravity")}
                       </option>
                     </select>
-                    <span className="mt-1 block truncate text-[10px] text-text-muted">
-                      {resolvedTargetFormatLabel}
-                    </span>
                   </label>
                   <label className="mt-3 block min-w-0">
                     <span className="mb-1 block text-[11px] font-medium text-text-muted">
@@ -608,15 +641,15 @@ export default function ModelCompatPopover({
                     <textarea
                       id={unsupportedParamsTextareaId}
                       value={unsupportedParamsDraft}
-                      onChange={(e) => setUnsupportedParamsDraft(e.target.value)}
+                      onChange={(e) => {
+                        unsupportedParamsDirtyRef.current = true;
+                        setUnsupportedParamsDraft(e.target.value);
+                      }}
                       onBlur={commitUnsupportedParams}
                       disabled={disabled}
                       rows={3}
                       className="w-full resize-none rounded-lg border border-zinc-200 bg-white px-2 py-1.5 text-xs font-mono text-text-main focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/30 dark:border-zinc-600 dark:bg-zinc-900"
                     />
-                    <span className="mt-1 block truncate text-[10px] text-text-muted">
-                      {resolvedUnsupportedParamsLabel}
-                    </span>
                   </label>
                 </div>
               )}

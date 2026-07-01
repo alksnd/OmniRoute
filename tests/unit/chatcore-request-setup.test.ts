@@ -20,11 +20,21 @@ test("reads apiFormat / targetFormat / unsupportedParams from modelInfo", () => 
   assert.deepEqual(r.customModelUnsupportedParams, ["temperature"]);
 });
 
+test("reads explicit null targetFormat and empty unsupportedParams as model config masks", () => {
+  const r = resolveChatCoreRequestSetup(
+    { targetFormat: null, unsupportedParams: [] },
+    { model: "gpt-4o" },
+    "resolved-model"
+  );
+  assert.equal(r.customModelTargetFormat, null);
+  assert.deepEqual(r.customModelUnsupportedParams, []);
+});
+
 test("apiFormat / targetFormat absent or non-string → undefined", () => {
   assert.equal(resolveChatCoreRequestSetup({}, {}, "m").apiFormat, undefined);
   assert.equal(resolveChatCoreRequestSetup({ apiFormat: 123 }, {}, "m").apiFormat, undefined);
   assert.equal(
-    resolveChatCoreRequestSetup({ targetFormat: null }, {}, "m").customModelTargetFormat,
+    resolveChatCoreRequestSetup({ targetFormat: 123 }, {}, "m").customModelTargetFormat,
     undefined
   );
   assert.equal(
@@ -61,10 +71,12 @@ test("requestedModel falls back to the resolved model id when body.model is blan
   assert.equal(resolveChatCoreRequestSetup({}, null, "fallback").requestedModel, "fallback");
 });
 
-test("mergeUnsupportedParams combines registry and provider-first model config params", () => {
+test("mergeUnsupportedParams uses model config params when present", () => {
   assert.deepEqual(
     mergeUnsupportedParams(["temperature", "top_p"], ["temperature", "presence_penalty"]),
-    ["temperature", "top_p", "presence_penalty"]
+    ["temperature", "presence_penalty"]
   );
+  assert.deepEqual(mergeUnsupportedParams(["temperature", "top_p"], []), []);
   assert.deepEqual(mergeUnsupportedParams(undefined, ["temperature"]), ["temperature"]);
+  assert.deepEqual(mergeUnsupportedParams(["temperature"], undefined), ["temperature"]);
 });

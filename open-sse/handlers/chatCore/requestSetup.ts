@@ -17,7 +17,7 @@ export type ChatCoreRequestSetup = {
    * Per-model wire-format override from provider-first model config, injected by getModelInfo.
    * Used before the static registry model format so operator overrides actually affect routing.
    */
-  customModelTargetFormat: string | undefined;
+  customModelTargetFormat: string | null | undefined;
   /**
    * Per-model unsupported parameter list from provider-first model config. Merged with the static
    * registry list before translating the upstream body.
@@ -43,11 +43,13 @@ export function resolveChatCoreRequestSetup(
         ? ((modelInfo as { apiFormat?: string }).apiFormat as string)
         : undefined
       : undefined;
-  const customModelTargetFormat: string | undefined =
+  const customModelTargetFormat: string | null | undefined =
     modelInfo && typeof modelInfo === "object" && "targetFormat" in modelInfo
       ? typeof (modelInfo as { targetFormat?: unknown }).targetFormat === "string"
         ? ((modelInfo as { targetFormat?: string }).targetFormat as string)
-        : undefined
+        : (modelInfo as { targetFormat?: unknown }).targetFormat === null
+          ? null
+          : undefined
       : undefined;
   const customModelUnsupportedParams: string[] | undefined =
     modelInfo && typeof modelInfo === "object" && "unsupportedParams" in modelInfo
@@ -68,9 +70,9 @@ export function mergeUnsupportedParams(
 ): string[] {
   return Array.from(
     new Set(
-      [...(registryParams || []), ...(modelConfigParams || [])].filter(
-        (entry): entry is string => typeof entry === "string" && entry.trim().length > 0
-      )
+      [
+        ...(modelConfigParams !== undefined ? modelConfigParams || [] : registryParams || []),
+      ].filter((entry): entry is string => typeof entry === "string" && entry.trim().length > 0)
     )
   );
 }

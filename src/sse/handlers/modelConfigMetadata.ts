@@ -3,7 +3,7 @@ import { getTargetFormat } from "@omniroute/open-sse/services/provider.ts";
 
 export type ModelConfigRoutingMetadata = {
   apiFormat: string | undefined;
-  targetFormat: string | undefined;
+  targetFormat: string | null | undefined;
   unsupportedParams: string[] | undefined;
 };
 
@@ -20,7 +20,12 @@ export function readModelConfigRoutingMetadata(modelInfo: unknown): ModelConfigR
     unsupportedParams?: unknown;
   };
   const apiFormat = typeof record.apiFormat === "string" ? record.apiFormat : undefined;
-  const targetFormat = typeof record.targetFormat === "string" ? record.targetFormat : undefined;
+  const targetFormat =
+    typeof record.targetFormat === "string"
+      ? record.targetFormat
+      : record.targetFormat === null
+        ? null
+        : undefined;
   const unsupportedParams = Array.isArray(record.unsupportedParams)
     ? record.unsupportedParams.filter(
         (entry): entry is string => typeof entry === "string" && entry.trim().length > 0
@@ -37,9 +42,9 @@ export function resolveModelConfigTargetFormat(
   metadata: ModelConfigRoutingMetadata
 ): string {
   if (metadata.apiFormat === "responses") return "openai-responses";
-  return (
-    metadata.targetFormat || getModelTargetFormat(providerAlias, model) || getTargetFormat(provider)
-  );
+  if (metadata.targetFormat !== undefined)
+    return metadata.targetFormat || getTargetFormat(provider);
+  return getModelTargetFormat(providerAlias, model) || getTargetFormat(provider);
 }
 
 export function buildChatCoreModelInfo(opts: {

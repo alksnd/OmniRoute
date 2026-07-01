@@ -18,19 +18,21 @@ export function resolveChatCoreTargetFormat(opts: {
   provider: string;
   resolvedModel: string;
   apiFormat: string | undefined;
-  customModelTargetFormat: string | undefined;
+  customModelTargetFormat: string | null | undefined;
   providerSpecificData: unknown;
 }) {
   const { provider, resolvedModel, apiFormat, customModelTargetFormat, providerSpecificData } =
     opts;
   const alias = PROVIDER_ID_TO_ALIAS[provider] || provider;
   const modelTargetFormat = getModelTargetFormat(alias, resolvedModel);
+  const providerTargetFormat = getTargetFormat(provider, providerSpecificData);
+  const hasCustomModelTargetFormat = customModelTargetFormat !== undefined;
   const targetFormat =
     apiFormat === "responses"
       ? FORMATS.OPENAI_RESPONSES
-      : customModelTargetFormat ||
-        modelTargetFormat ||
-        getTargetFormat(provider, providerSpecificData);
+      : hasCustomModelTargetFormat
+        ? customModelTargetFormat || providerTargetFormat
+        : modelTargetFormat || providerTargetFormat;
   return { alias, targetFormat };
 }
 

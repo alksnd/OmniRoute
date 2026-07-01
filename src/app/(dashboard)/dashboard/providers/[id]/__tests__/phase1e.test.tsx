@@ -77,7 +77,7 @@ async function openFirstCompatPopover() {
   });
 }
 
-function expectCapabilityMode(label: string, mode: "Unknown" | "Supported" | "Unsupported") {
+function expectCapabilityMode(label: string, mode: "null" | "true" | "false") {
   expect(
     document
       .querySelector<HTMLButtonElement>(`button[role="radio"][aria-label="${label}: ${mode}"]`)
@@ -86,10 +86,11 @@ function expectCapabilityMode(label: string, mode: "Unknown" | "Supported" | "Un
 }
 
 function expectCapabilityRowHasNoResolvedText(label: string) {
-  const button = document.querySelector<HTMLButtonElement>(
-    `button[role="radio"][aria-label="${label}: Unknown"]`
-  );
+  const button = Array.from(
+    document.querySelectorAll<HTMLButtonElement>('button[role="radio"]')
+  ).find((entry) => entry.getAttribute("aria-label")?.startsWith(`${label}: `));
   expect(button?.parentElement?.parentElement?.textContent).not.toContain("Resolved:");
+  expect(button?.parentElement?.parentElement?.textContent).not.toContain("当前解析");
 }
 
 // ---------------------------------------------------------------------------
@@ -348,7 +349,7 @@ describe("ModelRow — render smoke test", () => {
     expect(values).toEqual([]);
   });
 
-  it("renders capability booleans as Unknown/Supported/Unsupported and clears overrides with null", async () => {
+  it("renders capability booleans as null/true/false and clears overrides with null", async () => {
     const { default: ModelCompatPopover } = await import("../components/ModelCompatPopover");
     const onCapabilitiesPatch = vi.fn();
 
@@ -371,10 +372,10 @@ describe("ModelRow — render smoke test", () => {
       await Promise.resolve();
     });
 
-    expectCapabilityMode("Vision", "Supported");
+    expectCapabilityMode("Vision", "true");
     expectCapabilityRowHasNoResolvedText("Vision");
     const visionUnknown = document.querySelector<HTMLButtonElement>(
-      'button[role="radio"][aria-label="Vision: Unknown"]'
+      'button[role="radio"][aria-label="Vision: null"]'
     );
     expect(visionUnknown).toBeTruthy();
     await act(async () => {
@@ -385,7 +386,7 @@ describe("ModelRow — render smoke test", () => {
 
     onCapabilitiesPatch.mockClear();
     const visionSupported = document.querySelector<HTMLButtonElement>(
-      'button[role="radio"][aria-label="Vision: Supported"]'
+      'button[role="radio"][aria-label="Vision: true"]'
     );
     expect(visionSupported).toBeTruthy();
     await act(async () => {
@@ -424,11 +425,11 @@ describe("ModelRow — render smoke test", () => {
       await Promise.resolve();
     });
 
-    expectCapabilityMode("Vision", "Supported");
-    expectCapabilityMode("Tool calling", "Unsupported");
-    expectCapabilityMode("Thinking", "Supported");
-    expectCapabilityMode("xhigh", "Unsupported");
-    expectCapabilityMode("max", "Supported");
+    expectCapabilityMode("Vision", "true");
+    expectCapabilityMode("Tool calling", "false");
+    expectCapabilityMode("Thinking", "true");
+    expectCapabilityMode("xhigh", "false");
+    expectCapabilityMode("max", "true");
     expectCapabilityRowHasNoResolvedText("Vision");
     expectCapabilityRowHasNoResolvedText("Tool calling");
     expectCapabilityRowHasNoResolvedText("Thinking");
@@ -436,7 +437,7 @@ describe("ModelRow — render smoke test", () => {
     expectCapabilityRowHasNoResolvedText("max");
   });
 
-  it("highlights Unknown only for explicit null capability overrides", async () => {
+  it("highlights null only for explicit null capability overrides", async () => {
     const { default: ModelCompatPopover } = await import("../components/ModelCompatPopover");
 
     await act(async () => {
@@ -458,37 +459,51 @@ describe("ModelRow — render smoke test", () => {
       await Promise.resolve();
     });
 
-    expectCapabilityMode("Vision", "Unknown");
+    expectCapabilityMode("Vision", "null");
     expectCapabilityRowHasNoResolvedText("Vision");
   });
 
-  it("localizes empty resolved unsupported params", async () => {
+  it("shows effective model compatibility values in the controls", async () => {
     const { default: ModelCompatPopover } = await import("../components/ModelCompatPopover");
+    const onCapabilitiesPatch = vi.fn();
+    const onModelConfigPatch = vi.fn();
 
     await act(async () => {
       root.render(
         <ModelCompatPopover
-          t={(key) => {
-            const labels: Record<string, string> = {
-              modelCapabilityResolvedPrefix: "当前解析",
-              none: "无",
-            };
-            return labels[key] ?? key;
-          }}
+          t={(key) => key}
           effectiveModelNormalize={() => false}
           effectiveModelPreserveDeveloper={() => true}
           getUpstreamHeadersRecord={() => ({})}
-          unsupportedParams={[]}
-          configuredUnsupportedParams={[]}
-          onModelConfigPatch={vi.fn()}
+          capabilities={{
+            contextWindow: 1000000,
+            maxOutputTokens: 128000,
+            defaultThinkingBudget: 32000,
+            thinkingBudgetCap: 120000,
+          }}
+          targetFormat="claude"
+          unsupportedParams={["temperature", "top_p"]}
+          onCapabilitiesPatch={onCapabilitiesPatch}
+          onModelConfigPatch={onModelConfigPatch}
           onCompatPatch={vi.fn()}
         />
       );
     });
     await openFirstCompatPopover();
 
-    expect(document.body.textContent).toContain("当前解析: 无");
-    expect(document.body.textContent).not.toContain("Resolved: none");
+    expect(
+      Array.from(document.querySelectorAll<HTMLInputElement>('input[type="number"]')).map(
+        (input) => input.value
+      )
+    ).toEqual(["1000000", "128000", "32000", "120000"]);
+    expect(document.querySelectorAll<HTMLSelectElement>("select")[0]?.value).toBe("claude");
+    expect(document.querySelector<HTMLTextAreaElement>("textarea")?.value).toBe(
+      "temperature\ntop_p"
+    );
+    expect(document.body.textContent).not.toContain("Resolved:");
+    expect(document.body.textContent).not.toContain("当前解析");
+    expect(onCapabilitiesPatch).not.toHaveBeenCalled();
+    expect(onModelConfigPatch).not.toHaveBeenCalled();
   });
 });
 

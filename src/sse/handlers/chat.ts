@@ -88,6 +88,7 @@ import { RequestTelemetry, recordTelemetry } from "../../shared/utils/requestTel
 import { generateRequestId } from "../../shared/utils/requestId";
 import { logAuditEvent } from "../../lib/compliance/index";
 import { enforceApiKeyPolicy } from "../../shared/utils/apiKeyPolicy";
+import { hasProviderQuotaBypassScope } from "../../shared/constants/apiKeyPolicyScopes";
 import { cloneLogPayload } from "@/lib/logPayloads";
 import { handleInternalUsageCommand } from "@/lib/usage/internalUsageCommand";
 import {
@@ -331,6 +332,7 @@ export async function handleChat(
     return policy.rejection;
   }
   const apiKeyInfo = policy.apiKeyInfo;
+  const bypassProviderQuotaPolicy = hasProviderQuotaBypassScope(apiKeyInfo?.scopes);
   telemetry.endPhase();
 
   // Guardrail pre-call pipeline — prompt injection, PII masking, and future custom rules.
@@ -628,6 +630,7 @@ export async function handleChat(
           sessionKey: sessionAffinityKey,
           ...(target?.allowRateLimitedConnection ? { allowRateLimitedConnections: true } : {}),
           ...(target?.connectionId ? { forcedConnectionId: target.connectionId } : {}),
+          ...(bypassProviderQuotaPolicy ? { bypassQuotaPolicy: true } : {}),
         }
       );
       if (!creds || creds.allRateLimited) return false;
@@ -643,6 +646,18 @@ export async function handleChat(
     ]);
     const relayConfig =
       combo.strategy === "context-relay" ? resolveComboConfig(combo, settings) : null;
+    const relayOptions =
+      combo.strategy === "context-relay" || bypassProviderQuotaPolicy
+        ? {
+            ...(combo.strategy === "context-relay"
+              ? {
+                  sessionId,
+                  config: relayConfig,
+                }
+              : {}),
+            ...(bypassProviderQuotaPolicy ? { bypassProviderQuotaPolicy: true } : {}),
+          }
+        : undefined;
     telemetry.endPhase();
 
     // Context-relay keeps generation in combo.ts, but handoff injection lives here
@@ -707,13 +722,7 @@ export async function handleChat(
       settings,
       allCombos,
       apiKeyAllowedConnections: apiKeyInfo?.allowedConnections ?? null,
-      relayOptions:
-        combo.strategy === "context-relay"
-          ? {
-              sessionId,
-              config: relayConfig,
-            }
-          : undefined,
+      relayOptions,
       signal: request?.signal ?? null,
       correlationId: reqId,
     });
@@ -933,6 +942,7 @@ async function handleSingleModelChat(
     return runtimeOptions.providerId;
   })();
   const forceLiveComboTest = runtimeOptions.forceLiveComboTest === true;
+  const bypassProviderQuotaPolicy = hasProviderQuotaBypassScope(apiKeyInfo?.scopes);
   const getExecutionModelRoutingMeta = (effectiveModel: string) =>
     resolveExecutionModelRoutingMetadata({
       provider,
@@ -1088,6 +1098,9 @@ async function handleSingleModelChat(
                       allowSuppressedConnections: true,
                       bypassQuotaPolicy: true,
                     }
+                  : {}),
+                ...(!forceLiveComboTest && bypassProviderQuotaPolicy
+                  ? { bypassQuotaPolicy: true }
                   : {}),
                 ...(runtimeOptions.forcedConnectionId
                   ? { forcedConnectionId: runtimeOptions.forcedConnectionId }
@@ -1254,14 +1267,14 @@ async function handleSingleModelChat(
         correlationId: runtimeOptions?.correlationId ?? null,
       });
       if (telemetry) telemetry.endPhase();
-
       const proxyLatency = Date.now() - proxyStartTime;
-      const providerAlias = PROVIDER_ID_TO_ALIAS[provider] || provider;
+      const providerAlias = PROVIDER_ID_TO_ALIAS[provider] || provider,
+        providerTargetFormat = getTargetFormat(provider, credentials.providerSpecificData);
       const effectiveTargetFormat =
         (executionModelRoutingMeta.apiFormat === "responses" ? "openai-responses" : undefined) ||
-        executionModelRoutingMeta.targetFormat ||
-        getModelTargetFormat(providerAlias, effectiveModel) ||
-        getTargetFormat(provider, credentials.providerSpecificData);
+        (executionModelRoutingMeta.targetFormat !== undefined
+          ? executionModelRoutingMeta.targetFormat || providerTargetFormat
+          : getModelTargetFormat(providerAlias, effectiveModel) || providerTargetFormat);
 
       // 5. Log proxy + translation events (fire-and-forget; never blocks the response)
       // #5217: reflect the proxy the executor actually applied (per-account rotation).

@@ -20,17 +20,19 @@ function expected(
   provider: string,
   resolvedModel: string,
   apiFormat: string | undefined,
-  customModelTargetFormat: string | undefined,
+  customModelTargetFormat: string | null | undefined,
   providerSpecificData: unknown
 ) {
   const alias = PROVIDER_ID_TO_ALIAS[provider] || provider;
   const modelTargetFormat = getModelTargetFormat(alias, resolvedModel);
+  const providerTargetFormat = getTargetFormat(provider, providerSpecificData);
+  const hasCustomModelTargetFormat = customModelTargetFormat !== undefined;
   const targetFormat =
     apiFormat === "responses"
       ? FORMATS.OPENAI_RESPONSES
-      : customModelTargetFormat ||
-        modelTargetFormat ||
-        getTargetFormat(provider, providerSpecificData);
+      : hasCustomModelTargetFormat
+        ? customModelTargetFormat || providerTargetFormat
+        : modelTargetFormat || providerTargetFormat;
   return { alias, targetFormat };
 }
 
@@ -82,6 +84,19 @@ test("customModelTargetFormat overrides a static registry target format", () => 
     providerSpecificData: undefined,
   });
   assert.equal(r.targetFormat, "claude");
+});
+
+test("customModelTargetFormat=null masks a static registry target format", () => {
+  const registryResponsesModel = "gpt-5.3-codex";
+  assert.equal(getModelTargetFormat("gh", registryResponsesModel), FORMATS.OPENAI_RESPONSES);
+  const r = resolveChatCoreTargetFormat({
+    provider: "github",
+    resolvedModel: registryResponsesModel,
+    apiFormat: undefined,
+    customModelTargetFormat: null,
+    providerSpecificData: undefined,
+  });
+  assert.equal(r.targetFormat, getTargetFormat("github", undefined));
 });
 
 test("falls back to getTargetFormat(provider) when neither model nor custom format apply", () => {
