@@ -1,14 +1,4 @@
 // @vitest-environment jsdom
-//
-// Phase 1e smoke tests for Issue #3501 (strangler-fig decomposition).
-// Validates:
-//   1. useModelCompatState hook computes correct values from raw arrays.
-//   2. ModelRow, PassthroughModelRow, ModelVisibilityToolbar render without throwing.
-//   3. PassthroughModelsSection, CustomModelsSection, CompatibleModelsSection render without throwing.
-//   4. No cycle: providerPageHelpers imports DO NOT import from ProviderDetailPageClient.
-//
-// We use shallow rendering (no Next.js server context needed) because these are
-// presentational components that receive all data via props.
 import React, { act } from "react";
 import { createRoot } from "react-dom/client";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
@@ -20,7 +10,13 @@ import {
   anyNormalizeCompatBadge,
   anyNoPreserveCompatBadge,
   formatProviderModelsErrorResponse,
+  providerText,
 } from "../providerPageHelpers";
+import {
+  effectiveModelCapabilitiesFromRows,
+  hasModelConfigOverride,
+  modelCapabilitiesFromRow,
+} from "../modelConfigHelpers";
 
 // ---------------------------------------------------------------------------
 // Global mocks required by the extracted components
@@ -35,10 +31,7 @@ vi.mock("next/navigation", () => ({
 vi.mock("next-intl", () => ({
   useTranslations: () => (key: string, values?: Record<string, unknown>) => {
     if (values) {
-      return Object.entries(values).reduce(
-        (acc, [k, v]) => acc.replace(`{${k}}`, String(v)),
-        key
-      );
+      return Object.entries(values).reduce((acc, [k, v]) => acc.replace(`{${k}}`, String(v)), key);
     }
     return key;
   },
@@ -56,7 +49,49 @@ vi.mock("@/store/notificationStore", () => ({
 vi.mock("@/shared/components", () => ({
   Badge: ({ children }: any) => <span>{children}</span>,
   Button: ({ children, onClick }: any) => <button onClick={onClick}>{children}</button>,
+  Input: (props: any) => <input {...props} />,
+  Toggle: ({ checked, disabled, label, onChange }: any) => (
+    <label>
+      <input
+        type="checkbox"
+        checked={checked}
+        disabled={disabled}
+        onChange={(event) => onChange(event.currentTarget.checked)}
+      />
+      {label}
+    </label>
+  ),
 }));
+
+function setInputValue(input: HTMLInputElement, value: string) {
+  const valueSetter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+  valueSetter?.call(input, value);
+  input.dispatchEvent(new Event("input", { bubbles: true }));
+}
+
+async function openFirstCompatPopover() {
+  await act(async () => {
+    document.querySelector<HTMLButtonElement>('button[title="compatAdjustmentsTitle"]')?.click();
+    await Promise.resolve();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+}
+
+function expectCapabilityMode(label: string, mode: "null" | "true" | "false") {
+  expect(
+    document
+      .querySelector<HTMLButtonElement>(`button[role="radio"][aria-label="${label}: ${mode}"]`)
+      ?.getAttribute("aria-checked")
+  ).toBe("true");
+}
+
+function expectCapabilityRowHasNoResolvedText(label: string) {
+  const button = Array.from(
+    document.querySelectorAll<HTMLButtonElement>('button[role="radio"]')
+  ).find((entry) => entry.getAttribute("aria-label")?.startsWith(`${label}: `));
+  expect(button?.parentElement?.parentElement?.textContent).not.toContain("Resolved:");
+  expect(button?.parentElement?.parentElement?.textContent).not.toContain("当前解析");
+}
 
 // ---------------------------------------------------------------------------
 // Pure-function tests for model-compat helpers (moved to providerPageHelpers)
@@ -115,10 +150,10 @@ describe("providerPageHelpers — model-compat pure functions", () => {
   });
 
   it("formatProviderModelsErrorResponse extracts error.message", async () => {
-    const mockRes = new Response(
-      JSON.stringify({ error: { message: "Model not found" } }),
-      { status: 422, statusText: "Unprocessable Entity" }
-    );
+    const mockRes = new Response(JSON.stringify({ error: { message: "Model not found" } }), {
+      status: 422,
+      statusText: "Unprocessable Entity",
+    });
     const detail = await formatProviderModelsErrorResponse(mockRes);
     expect(detail).toBe("Model not found");
   });
@@ -127,6 +162,118 @@ describe("providerPageHelpers — model-compat pure functions", () => {
     const mockRes = new Response("{}", { status: 500, statusText: "Internal Server Error" });
     const detail = await formatProviderModelsErrorResponse(mockRes);
     expect(detail).toBe("Internal Server Error");
+  });
+
+  it("providerText falls back when locale entries are missing markers", () => {
+    const translator = ((key: string) => `__MISSING__:${key}`) as ((key: string) => string) & {
+      has: (key: string) => boolean;
+    };
+    translator.has = () => true;
+
+    expect(providerText(translator, "targetFormatLabel", "Target format")).toBe("Target format");
+  });
+
+  it("model config helpers preserve explicit null as Unknown overrides", async () => {
+    expect(
+      (
+        modelCapabilitiesFromRow({
+          id: "local",
+          capabilities: { supportsVision: null } as any,
+        }) as any
+      ).supportsVision
+    ).toBeNull();
+    expect(
+      (
+        modelCapabilitiesFromRow({
+          id: "local",
+          capabilities: { supportsVision: true, contextWindow: 128000 } as any,
+          capabilityOverrides: { supportsVision: null, inputTokenLimit: null } as any,
+        }) as any
+      ).supportsVision
+    ).toBeNull();
+    expect(
+      (
+        modelCapabilitiesFromRow({
+          id: "local",
+          capabilities: { supportsVision: true, contextWindow: 128000 } as any,
+          capabilityOverrides: { supportsVision: null, inputTokenLimit: null } as any,
+        }) as any
+      ).contextWindow
+    ).toBeNull();
+
+    const effective = effectiveModelCapabilitiesFromRows(
+      "claude",
+      "claude-opus-4-7",
+      { id: "claude-opus-4-7" },
+      {
+        id: "claude-opus-4-7",
+        capabilities: { supportsXHighEffort: null } as any,
+      }
+    ) as any;
+    expect(Object.prototype.hasOwnProperty.call(effective, "supportsXHighEffort")).toBe(true);
+    expect(effective.supportsXHighEffort).toBeNull();
+
+    expect(
+      hasModelConfigOverride(
+        {
+          id: "claude-opus-4-7",
+          capabilityOverrides: { supportsXHighEffort: null } as any,
+          baseline: {
+            id: "claude-opus-4-7",
+            capabilities: { supportsXHighEffort: true },
+          },
+        },
+        undefined
+      )
+    ).toBe(true);
+  });
+
+  it("resolves Claude Code compatible capabilities from the shared CC catalog", async () => {
+    const { effectiveModelCapabilitiesFromRows } = await import("../modelConfigHelpers");
+
+    expect(
+      effectiveModelCapabilitiesFromRows(
+        "anthropic-compatible-cc-free-anthropic",
+        "claude-fable-5",
+        { id: "claude-fable-5", source: "manual" },
+        undefined
+      )
+    ).toMatchObject({
+      contextWindow: 1000000,
+      maxOutputTokens: 128000,
+      supportsXHighEffort: true,
+      supportsMaxEffort: true,
+    });
+    const genericOpenAiCompatible = effectiveModelCapabilitiesFromRows(
+      "openai-compatible-demo",
+      "claude-fable-5",
+      { id: "claude-fable-5", source: "manual" },
+      undefined
+    );
+    expect(genericOpenAiCompatible).not.toHaveProperty("supportsXHighEffort");
+    expect(genericOpenAiCompatible).not.toHaveProperty("supportsMaxEffort");
+    expect(
+      effectiveModelCapabilitiesFromRows(
+        "anthropic-compatible-cc-free-anthropic",
+        "claude-opus-4-6",
+        { id: "claude-opus-4-6" },
+        undefined
+      )
+    ).toMatchObject({
+      supportsXHighEffort: false,
+      supportsMaxEffort: true,
+    });
+    expect(
+      effectiveModelCapabilitiesFromRows(
+        "cc-compatible",
+        "free-anthropic/claude-opus-4-6",
+        { id: "free-anthropic/claude-opus-4-6" },
+        undefined
+      )
+    ).toMatchObject({
+      supportsXHighEffort: false,
+      supportsMaxEffort: true,
+    });
   });
 });
 
@@ -172,6 +319,192 @@ describe("ModelRow — render smoke test", () => {
 
     expect(container.textContent).toContain("openai/gpt-4o");
   });
+
+  it("does not display inherited capability numbers as editable overrides", async () => {
+    const { default: ModelRow } = await import("../components/ModelRow");
+
+    await act(async () => {
+      root.render(
+        <ModelRow
+          model={{ id: "gpt-4o", inputTokenLimit: 128000, outputTokenLimit: 8192 }}
+          fullModel="openai/gpt-4o"
+          provider="openai"
+          capabilities={{}}
+          t={(k) => k}
+          effectiveModelNormalize={() => false}
+          effectiveModelPreserveDeveloper={() => true}
+          saveModelCompatFlags={vi.fn()}
+          getUpstreamHeadersRecord={() => ({})}
+        />
+      );
+    });
+    await act(async () => {
+      document.querySelector<HTMLButtonElement>('button[title="compatAdjustmentsTitle"]')?.click();
+      await Promise.resolve();
+    });
+
+    const values = Array.from(document.querySelectorAll<HTMLInputElement>('input[type="number"]'))
+      .map((input) => input.value)
+      .filter(Boolean);
+    expect(values).toEqual([]);
+  });
+
+  it("renders capability booleans as null/true/false and clears overrides with null", async () => {
+    const { default: ModelCompatPopover } = await import("../components/ModelCompatPopover");
+    const onCapabilitiesPatch = vi.fn();
+
+    await act(async () => {
+      root.render(
+        <ModelCompatPopover
+          t={(k) => k}
+          effectiveModelNormalize={() => false}
+          effectiveModelPreserveDeveloper={() => true}
+          getUpstreamHeadersRecord={() => ({})}
+          capabilities={{}}
+          configuredCapabilities={{ supportsVision: true }}
+          onCapabilitiesPatch={onCapabilitiesPatch}
+          onCompatPatch={vi.fn()}
+        />
+      );
+    });
+    await act(async () => {
+      document.querySelector<HTMLButtonElement>('button[title="compatAdjustmentsTitle"]')?.click();
+      await Promise.resolve();
+    });
+
+    expectCapabilityMode("Vision", "true");
+    expectCapabilityRowHasNoResolvedText("Vision");
+    const visionUnknown = document.querySelector<HTMLButtonElement>(
+      'button[role="radio"][aria-label="Vision: null"]'
+    );
+    expect(visionUnknown).toBeTruthy();
+    await act(async () => {
+      visionUnknown?.click();
+    });
+
+    expect(onCapabilitiesPatch).toHaveBeenCalledWith({ supportsVision: null });
+
+    onCapabilitiesPatch.mockClear();
+    const visionSupported = document.querySelector<HTMLButtonElement>(
+      'button[role="radio"][aria-label="Vision: true"]'
+    );
+    expect(visionSupported).toBeTruthy();
+    await act(async () => {
+      visionSupported?.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true })
+      );
+    });
+    expect(onCapabilitiesPatch).toHaveBeenCalledWith({ supportsVision: false });
+  });
+
+  it("uses effective capability booleans when no explicit override is configured", async () => {
+    const { default: ModelCompatPopover } = await import("../components/ModelCompatPopover");
+
+    await act(async () => {
+      root.render(
+        <ModelCompatPopover
+          t={(k) => k}
+          effectiveModelNormalize={() => false}
+          effectiveModelPreserveDeveloper={() => true}
+          getUpstreamHeadersRecord={() => ({})}
+          capabilities={{
+            supportsVision: true,
+            supportsTools: false,
+            supportsReasoning: true,
+            supportsXHighEffort: false,
+            supportsMaxEffort: true,
+          }}
+          configuredCapabilities={{}}
+          onCapabilitiesPatch={vi.fn()}
+          onCompatPatch={vi.fn()}
+        />
+      );
+    });
+    await act(async () => {
+      document.querySelector<HTMLButtonElement>('button[title="compatAdjustmentsTitle"]')?.click();
+      await Promise.resolve();
+    });
+
+    expectCapabilityMode("Vision", "true");
+    expectCapabilityMode("Tool calling", "false");
+    expectCapabilityMode("Thinking", "true");
+    expectCapabilityMode("xhigh", "false");
+    expectCapabilityMode("max", "true");
+    expectCapabilityRowHasNoResolvedText("Vision");
+    expectCapabilityRowHasNoResolvedText("Tool calling");
+    expectCapabilityRowHasNoResolvedText("Thinking");
+    expectCapabilityRowHasNoResolvedText("xhigh");
+    expectCapabilityRowHasNoResolvedText("max");
+  });
+
+  it("highlights null only for explicit null capability overrides", async () => {
+    const { default: ModelCompatPopover } = await import("../components/ModelCompatPopover");
+
+    await act(async () => {
+      root.render(
+        <ModelCompatPopover
+          t={(k) => k}
+          effectiveModelNormalize={() => false}
+          effectiveModelPreserveDeveloper={() => true}
+          getUpstreamHeadersRecord={() => ({})}
+          capabilities={{ supportsVision: true }}
+          configuredCapabilities={{ supportsVision: null }}
+          onCapabilitiesPatch={vi.fn()}
+          onCompatPatch={vi.fn()}
+        />
+      );
+    });
+    await act(async () => {
+      document.querySelector<HTMLButtonElement>('button[title="compatAdjustmentsTitle"]')?.click();
+      await Promise.resolve();
+    });
+
+    expectCapabilityMode("Vision", "null");
+    expectCapabilityRowHasNoResolvedText("Vision");
+  });
+
+  it("shows effective model compatibility values in the controls", async () => {
+    const { default: ModelCompatPopover } = await import("../components/ModelCompatPopover");
+    const onCapabilitiesPatch = vi.fn();
+    const onModelConfigPatch = vi.fn();
+
+    await act(async () => {
+      root.render(
+        <ModelCompatPopover
+          t={(key) => key}
+          effectiveModelNormalize={() => false}
+          effectiveModelPreserveDeveloper={() => true}
+          getUpstreamHeadersRecord={() => ({})}
+          capabilities={{
+            contextWindow: 1000000,
+            maxOutputTokens: 128000,
+            defaultThinkingBudget: 32000,
+            thinkingBudgetCap: 120000,
+          }}
+          targetFormat="claude"
+          unsupportedParams={["temperature", "top_p"]}
+          onCapabilitiesPatch={onCapabilitiesPatch}
+          onModelConfigPatch={onModelConfigPatch}
+          onCompatPatch={vi.fn()}
+        />
+      );
+    });
+    await openFirstCompatPopover();
+
+    expect(
+      Array.from(document.querySelectorAll<HTMLInputElement>('input[type="number"]')).map(
+        (input) => input.value
+      )
+    ).toEqual(["1000000", "128000", "32000", "120000"]);
+    expect(document.querySelectorAll<HTMLSelectElement>("select")[0]?.value).toBe("claude");
+    expect(document.querySelector<HTMLTextAreaElement>("textarea")?.value).toBe(
+      "temperature\ntop_p"
+    );
+    expect(document.body.textContent).not.toContain("Resolved:");
+    expect(document.body.textContent).not.toContain("当前解析");
+    expect(onCapabilitiesPatch).not.toHaveBeenCalled();
+    expect(onModelConfigPatch).not.toHaveBeenCalled();
+  });
 });
 
 describe("PassthroughModelRow — render smoke test", () => {
@@ -185,7 +518,9 @@ describe("PassthroughModelRow — render smoke test", () => {
   });
 
   afterEach(() => {
-    act(() => { root.unmount(); });
+    act(() => {
+      root.unmount();
+    });
     container.remove();
   });
 
@@ -222,7 +557,9 @@ describe("ModelVisibilityToolbar — render smoke test", () => {
   });
 
   afterEach(() => {
-    act(() => { root.unmount(); });
+    act(() => {
+      root.unmount();
+    });
     container.remove();
   });
 
@@ -259,7 +596,9 @@ describe("useModelCompatState — hook unit test via component wrapper", () => {
   });
 
   afterEach(() => {
-    act(() => { root.unmount(); });
+    act(() => {
+      root.unmount();
+    });
     container.remove();
   });
 
@@ -267,7 +606,12 @@ describe("useModelCompatState — hook unit test via component wrapper", () => {
     const { useModelCompatState } = await import("../hooks/useModelCompatState");
 
     const customModels = [
-      { id: "gpt-4o", normalizeToolCallId: true, preserveOpenAIDeveloperRole: false, isHidden: true },
+      {
+        id: "gpt-4o",
+        normalizeToolCallId: true,
+        preserveOpenAIDeveloperRole: false,
+        isHidden: true,
+      },
     ];
     const modelCompatOverrides: any[] = [];
 
@@ -281,7 +625,9 @@ describe("useModelCompatState — hook unit test via component wrapper", () => {
         compat.effectiveModelPreserveDeveloper("gpt-4o"),
         compat.anyNormalizeCompatBadge("gpt-4o"),
         compat.anyNoPreserveCompatBadge("gpt-4o"),
-      ].map(String).join(",");
+      ]
+        .map(String)
+        .join(",");
       return <span data-testid="results">{results}</span>;
     }
 
@@ -291,8 +637,9 @@ describe("useModelCompatState — hook unit test via component wrapper", () => {
 
     const span = container.querySelector("[data-testid='results']");
     expect(span).not.toBeNull();
-    const [hidden, notHidden, normalize, preserve, anyNorm, anyNoPreserve] =
-      (span!.textContent ?? "").split(",");
+    const [hidden, notHidden, normalize, preserve, anyNorm, anyNoPreserve] = (
+      span!.textContent ?? ""
+    ).split(",");
 
     expect(hidden).toBe("true");
     expect(notHidden).toBe("false");
@@ -300,5 +647,66 @@ describe("useModelCompatState — hook unit test via component wrapper", () => {
     expect(preserve).toBe("false");
     expect(anyNorm).toBe("true");
     expect(anyNoPreserve).toBe("true");
+  });
+});
+
+describe("CustomModelsSection — add payload", () => {
+  let container: HTMLElement;
+  let root: ReturnType<typeof createRoot>;
+  let fetchMock: ReturnType<typeof vi.fn>;
+
+  beforeEach(() => {
+    container = document.createElement("div");
+    document.body.appendChild(container);
+    root = createRoot(container);
+    fetchMock = vi.fn(async (_url: string, init?: RequestInit) => {
+      if (init?.method === "POST") {
+        return new Response(JSON.stringify({ ok: true }), { status: 200 });
+      }
+      return new Response(JSON.stringify({ models: [], modelCompatOverrides: [] }), {
+        status: 200,
+      });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+  });
+
+  afterEach(() => {
+    act(() => {
+      root.unmount();
+    });
+    container.remove();
+    vi.unstubAllGlobals();
+  });
+
+  it("does not send default capability values when none were selected", async () => {
+    const { default: CustomModelsSection } = await import("../components/CustomModelsSection");
+
+    await act(async () => {
+      root.render(
+        <CustomModelsSection providerId="openai" providerAlias="OpenAI" onCopy={vi.fn()} />
+      );
+    });
+
+    const modelInput = container.querySelector<HTMLInputElement>("#custom-model-id");
+    expect(modelInput).not.toBeNull();
+    await act(async () => {
+      setInputValue(modelInput!, "local-model");
+    });
+
+    const addButton = Array.from(container.querySelectorAll("button")).find(
+      (button) => button.textContent === "add"
+    );
+    expect(addButton).not.toBeUndefined();
+    await act(async () => {
+      addButton!.click();
+    });
+
+    const postCall = fetchMock.mock.calls.find(
+      ([url, init]) => url === "/api/provider-models" && init?.method === "POST"
+    );
+    expect(postCall).toBeDefined();
+    const payload = JSON.parse(String(postCall![1]?.body));
+    expect(payload.modelId).toBe("local-model");
+    expect(payload.capabilities).toBeUndefined();
   });
 });

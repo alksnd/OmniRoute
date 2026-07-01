@@ -74,6 +74,7 @@ import {
 import { getSyncedAvailableModels } from "@/lib/db/models";
 import { fetchCursorAgentModels } from "@/lib/providerModels/cursorAgent";
 import {
+  type SyncedLocalCatalogModel,
   type JsonRecord,
   asRecord,
   toNonEmptyString,
@@ -82,6 +83,10 @@ import {
   getAzureOpenAIApiVersion,
   isLocalOpenAIStyleProvider,
   mergeLocalCatalogModels,
+  toSyncedLocalCatalogModel,
+  toLocalCatalogResponseModel,
+  getDiscoveryModelId,
+  toApiDiscoveryResponseModel,
   buildOptionalBearerHeaders,
   buildNamedOpenAiStyleHeaders,
 } from "./discovery/helpers";
@@ -220,21 +225,11 @@ export async function GET(
     // Check for synced models from ANY connection of this provider.
     // When sync has been performed (even on a different connection),
     // use the synced list as the authoritative source instead of static models.
-    let providerSyncedModels: Array<{
-      id: string;
-      name: string;
-      apiFormat?: string;
-      supportedEndpoints?: string[];
-    }> | null = null;
+    let providerSyncedModels: SyncedLocalCatalogModel[] | null = null;
     try {
       const allSynced = await getSyncedAvailableModels(provider);
       if (Array.isArray(allSynced) && allSynced.length > 0) {
-        providerSyncedModels = allSynced.map((m) => ({
-          id: m.id,
-          name: m.name || m.id,
-          ...(m.apiFormat ? { apiFormat: m.apiFormat } : {}),
-          ...(m.supportedEndpoints ? { supportedEndpoints: m.supportedEndpoints } : {}),
-        }));
+        providerSyncedModels = allSynced.map(toSyncedLocalCatalogModel);
       }
     } catch {
       // DB unavailable — fall through to static catalog
@@ -247,20 +242,14 @@ export async function GET(
 
     const toLocalCatalogModels = () => {
       const localCatalog = mergeLocalCatalogModels(registryCatalogModels, specialtyCatalogModels);
-      return localCatalog.map((model) => ({
-        id: model.id,
-        name: model.name || model.id,
-        ...((model as Record<string, unknown>).apiFormat
-          ? { apiFormat: (model as Record<string, unknown>).apiFormat as string | undefined }
-          : {}),
-        ...((model as Record<string, unknown>).supportedEndpoints
-          ? {
-              supportedEndpoints: (model as Record<string, unknown>).supportedEndpoints as
-                string[] | undefined,
-            }
-          : {}),
-        ...(registryCatalogModels.length > 0 ? { owned_by: provider } : {}),
-      }));
+      return localCatalog.map((model) =>
+        toLocalCatalogResponseModel(
+          model,
+          provider,
+          registryCatalogModels.length > 0,
+          Boolean(providerSyncedModels)
+        )
+      );
     };
 
     const buildCachedDiscoveryResponse = (warning?: string) =>
@@ -337,69 +326,46 @@ export async function GET(
     };
 
     const buildApiDiscoveryResponse = async (models: any[], warning?: string) => {
-      const discoveredModels = await persistDiscoveredModels(provider, connectionId, models);
-      if (discoveredModels.length > 0) {
+      if (!Array.isArray(models) || models.length === 0) {
+        const fallback = buildDiscoveryFallbackResponse({
+          cacheWarning: "No remote models discovered — using cached catalog",
+          localWarning: "No remote models discovered — using local catalog",
+        });
+        if (fallback) return fallback;
         return buildResponse({
           provider,
           connectionId,
-          models,
+          models: [],
           source: "api",
           ...(warning ? { warning } : {}),
         });
       }
 
-      // Empty discovery just cleared THIS connection's synced cache (via
-      // persistDiscoveredModels([])). `providerSyncedModels` was read at the top
-      // of the handler and is now stale, so it must not leak the just-cleared
-      // models back into the response (#3148 made synced authoritative for the
-      // normal path; here we re-read the current state instead). Re-derive the
-      // local catalog from the provider's remaining synced models (union across
-      // its other connections) or the static catalog when none remain.
-      let freshSynced: Awaited<ReturnType<typeof getSyncedAvailableModels>> = [];
-      try {
-        freshSynced = await getSyncedAvailableModels(provider);
-      } catch {
-        /* DB unavailable — fall through to static catalog */
-      }
-      const freshRegistry = freshSynced.length
-        ? freshSynced.map((m) => ({
-            id: m.id,
-            name: m.name || m.id,
-            ...(m.apiFormat ? { apiFormat: m.apiFormat } : {}),
-            ...(m.supportedEndpoints ? { supportedEndpoints: m.supportedEndpoints } : {}),
-          }))
-        : getModelsByProviderId(provider) || [];
-      const freshSpecialty = freshSynced.length ? [] : getStaticModelsForProvider(provider) || [];
-      const freshLocal = mergeLocalCatalogModels(freshRegistry, freshSpecialty).map((model) => ({
-        id: model.id,
-        name: model.name || model.id,
-        ...((model as Record<string, unknown>).apiFormat
-          ? { apiFormat: (model as Record<string, unknown>).apiFormat as string | undefined }
-          : {}),
-        ...((model as Record<string, unknown>).supportedEndpoints
-          ? {
-              supportedEndpoints: (model as Record<string, unknown>).supportedEndpoints as
-                string[] | undefined,
-            }
-          : {}),
-        ...(freshRegistry.length > 0 ? { owned_by: provider } : {}),
-      }));
-      if (freshLocal.length > 0) {
+      const persistedModels = await persistDiscoveredModels(provider, connectionId, models);
+      if (persistedModels.length > 0) {
+        const persistedById = new Map(persistedModels.map((model) => [model.id, model]));
+        const responseModels = models
+          .map((model) => {
+            const modelId = getDiscoveryModelId(model);
+            const persisted = modelId ? persistedById.get(modelId) : undefined;
+            return persisted ? toApiDiscoveryResponseModel(model, persisted) : null;
+          })
+          .filter((model): model is Record<string, unknown> => Boolean(model));
         return buildResponse({
           provider,
           connectionId,
-          models: freshLocal,
-          source: "local_catalog",
-          warning: "No remote models discovered — using local catalog",
+          models: responseModels,
+          source: "api",
+          ...(warning ? { warning } : {}),
         });
       }
 
-      return buildResponse({
-        provider,
-        connectionId,
-        models: [],
-        source: "api",
+      const fallback = buildDiscoveryFallbackResponse({
+        cacheWarning: "No usable remote models discovered — using cached catalog",
+        localWarning: "No usable remote models discovered — using local catalog",
       });
+      if (fallback) return fallback;
+      return buildResponse({ provider, connectionId, models: [], source: "api" });
     };
 
     if (provider === "reka") {
@@ -1658,7 +1624,8 @@ export async function GET(
           ...((m as Record<string, unknown>).supportedEndpoints
             ? {
                 supportedEndpoints: (m as Record<string, unknown>).supportedEndpoints as
-                  string[] | undefined,
+                  | string[]
+                  | undefined,
               }
             : {}),
           ...(registryCatalogModels.length > 0 ? { owned_by: provider } : {}),

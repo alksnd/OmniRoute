@@ -1,7 +1,9 @@
 import { register } from "../registry.ts";
 import { FORMATS } from "../formats.ts";
-// CLAUDE_SYSTEM_PROMPT import removed — no longer injected unconditionally (#1966/#2130)
-import { supportsClaudeMaxEffort, supportsXHighEffort } from "../../config/providerModels.ts";
+import {
+  getResolvedModelCapabilities,
+  supportsXHighEffort,
+} from "../../services/modelCapabilities.ts";
 import { adjustMaxTokens } from "../helpers/maxTokensHelper.ts";
 import { sanitizeToolId } from "../helpers/schemaCoercion.ts";
 import { safeParseJSON } from "../helpers/jsonUtil.ts";
@@ -9,8 +11,6 @@ import { DEFAULT_THINKING_CLAUDE_SIGNATURE } from "../../config/defaultThinkingS
 import { capMaxOutputTokens } from "../../../src/lib/modelCapabilities.ts";
 import { isAdaptiveThinkingOnly } from "../../../src/shared/constants/modelSpecs.ts";
 
-// Reasoning-effort levels Anthropic accepts on `output_config.effort`. Used to steer
-// adaptive-only Claude models (Opus 4.7+/Fable 5) without ever emitting a manual budget.
 const ADAPTIVE_EFFORT_LEVELS = new Set(["low", "medium", "high", "xhigh", "max"]);
 
 // Prefix for Claude OAuth tool names to avoid conflicts
@@ -36,16 +36,12 @@ function applyCopilotSummarizedThinkingDisplay(
   };
 }
 
-// Anthropic constraints for the thinking + max_tokens contract:
-//   - thinking.budget_tokens must be >= 1024 when thinking is enabled
-//   - max_tokens must be > thinking.budget_tokens (covers thinking + response)
-//   - max_tokens must be <= model output cap (e.g. 128000 for Opus 4.7)
 const MIN_CLAUDE_THINKING_BUDGET = 1024;
 const MIN_RESPONSE_ROOM = 1024;
 
-function safeCapMaxOutputTokens(model: string): number | null {
+function safeCapMaxOutputTokens(provider: string | null | undefined, model: string): number | null {
   try {
-    const cap = capMaxOutputTokens(model);
+    const cap = capMaxOutputTokens(provider ? { provider, model } : model);
     return typeof cap === "number" && cap > 0 ? cap : null;
   } catch {
     return null;
@@ -66,21 +62,14 @@ function safeCapMaxOutputTokens(model: string): number | null {
  *   - If the cap squeezes fittedBudget below the Anthropic minimum, retry with
  *     responseRoom shrunk to MIN_RESPONSE_ROOM; if still below MIN, disable
  *     thinking entirely (cap too tight for any reasoning).
- *
- * Worked example (real-world Opus 4.7 case that previously 400'd):
- *   caller max_tokens = 32000, reasoning_effort=high → budget = 131072,
- *   model cap = 128000.
- *   responseRoom = max(32000, 1024) = 32000
- *   target       = min(32000 + 131072, 128000) = 128000
- *   fittedBudget = 128000 - 32000 = 96000  (>= 1024, OK)
- *   → max_tokens=128000, budget_tokens=96000 (vs. the old buggy 139264 / 131072).
  */
 export function fitThinkingToMaxTokens(
   model: string,
   callerMaxTokens: number,
-  thinking: Record<string, unknown> | undefined
+  thinking: Record<string, unknown> | undefined,
+  provider?: string | null
 ): { maxTokens: number; thinking: Record<string, unknown> | undefined } {
-  const modelCap = safeCapMaxOutputTokens(model);
+  const modelCap = safeCapMaxOutputTokens(provider, model);
   const requestedBudget = Number(thinking?.budget_tokens) || 0;
 
   // No budgeted thinking — just cap max_tokens to the model output ceiling.
@@ -179,11 +168,6 @@ export function stripEmptyTextBlocks(content: unknown[] | undefined): unknown[] 
     });
 }
 
-/**
- * T15: Normalize content to string form.
- * Handles both string and array-of-blocks forms (Cursor, Codex 2.x, etc.).
- * Ref: sub2api PR #1197
- */
 export function normalizeContentToString(content: string | unknown[] | null | undefined): string {
   if (!content) return "";
   if (typeof content === "string") return content;
@@ -197,7 +181,14 @@ export function normalizeContentToString(content: string | unknown[] | null | un
 }
 
 // Convert OpenAI request to Claude format
-export function openaiToClaudeRequest(model, body, stream) {
+export function openaiToClaudeRequest(model, body, stream, credentials = null) {
+  const credentialRecord =
+    credentials && typeof credentials === "object" && !Array.isArray(credentials)
+      ? (credentials as Record<string, unknown>)
+      : null;
+  const providerHint = credentialRecord?._provider;
+  const routedProvider =
+    typeof providerHint === "string" && providerHint.trim() ? providerHint.trim() : "claude";
   // Check if tool prefix should be disabled (configured per-provider or global)
   const disableToolPrefix = body?._disableToolPrefix === true;
 
@@ -471,7 +462,6 @@ export function openaiToClaudeRequest(model, body, stream) {
       : [{ type: "text", text: String(body.system) }];
   }
 
-  // Thinking configuration
   if (body.thinking) {
     result.thinking = {
       type: body.thinking.type || "enabled",
@@ -482,10 +472,11 @@ export function openaiToClaudeRequest(model, body, stream) {
     // Convert OpenAI reasoning_effort to Claude thinking format (#627)
     // Clients like OpenCode send reasoning_effort via @ai-sdk/openai-compatible
     const requestedEffort = String(body.reasoning_effort).toLowerCase();
+    const capabilities = getResolvedModelCapabilities({ provider: routedProvider, model });
     const normalizedEffort =
-      requestedEffort === "max" && !supportsClaudeMaxEffort(model)
+      requestedEffort === "max" && capabilities.supportsMaxEffort === false
         ? "high"
-        : requestedEffort === "xhigh" && !supportsXHighEffort("claude", model)
+        : requestedEffort === "xhigh" && capabilities.supportsXHighEffort === false
           ? "high"
           : requestedEffort;
     if (isAdaptiveThinkingOnly(model)) {
@@ -528,12 +519,12 @@ export function openaiToClaudeRequest(model, body, stream) {
     }
   }
 
-  // Fit thinking budget within the model's output cap and ensure
-  // max_tokens > budget_tokens for all thinking configurations (#627).
-  // Replaces the previous unconditional `budget + 8192` inflation, which
-  // could exceed model caps (e.g. Opus 4.7's 128000 ceiling) and trigger
-  // HTTP 400 from Anthropic.
-  const fitted = fitThinkingToMaxTokens(model, Number(result.max_tokens) || 0, result.thinking);
+  const fitted = fitThinkingToMaxTokens(
+    model,
+    Number(result.max_tokens) || 0,
+    result.thinking,
+    routedProvider
+  );
   result.max_tokens = fitted.maxTokens;
   if (fitted.thinking === undefined) {
     delete result.thinking;

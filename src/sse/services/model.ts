@@ -6,9 +6,14 @@ import {
   getComboByNameInsensitive,
   getProviderNodes,
   getCustomModels,
+  getProviderModelConfigSnapshot,
 } from "@/lib/localDb";
 import { getCachedSettings } from "@/lib/localDb";
-import { parseModel, getModelInfoCore } from "@omniroute/open-sse/services/model.ts";
+import {
+  parseModel,
+  resolveModelAliasFromMap,
+  getModelInfoCore,
+} from "@omniroute/open-sse/services/model.ts";
 import { REGISTRY } from "@omniroute/open-sse/config/providerRegistry.ts";
 
 export { parseModel };
@@ -63,25 +68,54 @@ async function getCombinedModelAliases(): Promise<Record<string, unknown>> {
 }
 
 /**
- * Look up custom-model metadata from the DB in a single read:
- *  - apiFormat: "responses" when the model is configured for the Responses API.
- *  - targetFormat: the optional per-model wire format override (#2905).
+ * Resolve model alias from localDb
  */
-async function lookupCustomModelMeta(
+export async function resolveModelAlias(alias) {
+  const aliases = await getModelAliases();
+  return resolveModelAliasFromMap(alias, aliases);
+}
+
+/**
+ * Look up per-model metadata from the DB in a single read:
+ *  - apiFormat: "responses" when the model is configured for the Responses API.
+ *  - targetFormat / unsupportedParams: provider-first model compatibility config.
+ */
+export async function getProviderModelRoutingMeta(
   providerId: string,
   modelId: string
-): Promise<{ apiFormat?: string; targetFormat?: string }> {
+): Promise<{ apiFormat?: string; targetFormat?: string | null; unsupportedParams?: string[] }> {
+  let apiFormat: string | undefined;
   try {
     const models = await getCustomModels(providerId);
-    if (!Array.isArray(models)) return {};
-    const match = models.find((m: any) => m.id === modelId);
-    if (!match) return {};
+    if (Array.isArray(models)) {
+      const match = models.find((m: any) => m.id === modelId);
+      if (match?.apiFormat === "responses") apiFormat = "responses";
+    }
+  } catch {
+    // Ignore custom-model lookup failures and still try the provider-first snapshot below.
+  }
+
+  try {
+    const snapshot = getProviderModelConfigSnapshot(providerId, modelId);
+    const compat = snapshot.compat;
+    const hasTargetFormat = Boolean(
+      compat && Object.prototype.hasOwnProperty.call(compat, "targetFormat")
+    );
+    const hasUnsupportedParams = Boolean(
+      compat && Object.prototype.hasOwnProperty.call(compat, "unsupportedParams")
+    );
     return {
-      apiFormat: match.apiFormat === "responses" ? "responses" : undefined,
-      targetFormat: typeof match.targetFormat === "string" ? match.targetFormat : undefined,
+      ...(apiFormat ? { apiFormat } : {}),
+      ...(hasTargetFormat &&
+      (typeof compat?.targetFormat === "string" || compat?.targetFormat === null)
+        ? { targetFormat: compat.targetFormat }
+        : {}),
+      ...(hasUnsupportedParams && Array.isArray(compat?.unsupportedParams)
+        ? { unsupportedParams: [...compat.unsupportedParams] }
+        : {}),
     };
   } catch {
-    return {};
+    return apiFormat ? { apiFormat } : {};
   }
 }
 
@@ -92,17 +126,17 @@ export async function getModelInfo(modelStr) {
   const parsed = parseModel(modelStr);
   const { extendedContext } = parsed;
 
-  const attachCustomApiFormat = async (info: any) => {
+  const attachModelConfigMeta = async (info: any) => {
     if (!info?.provider || !info?.model) return info;
-    const { apiFormat, targetFormat } = await lookupCustomModelMeta(
-      String(info.provider),
-      String(info.model)
-    );
-    if (apiFormat || targetFormat) {
+    const meta = await getProviderModelRoutingMeta(String(info.provider), String(info.model));
+    const hasTargetFormat = Object.prototype.hasOwnProperty.call(meta, "targetFormat");
+    const hasUnsupportedParams = Object.prototype.hasOwnProperty.call(meta, "unsupportedParams");
+    if (meta.apiFormat || hasTargetFormat || hasUnsupportedParams) {
       return {
         ...info,
-        ...(apiFormat && { apiFormat }),
-        ...(targetFormat && { targetFormat }),
+        ...(meta.apiFormat && { apiFormat: meta.apiFormat }),
+        ...(hasTargetFormat ? { targetFormat: meta.targetFormat } : {}),
+        ...(hasUnsupportedParams ? { unsupportedParams: meta.unsupportedParams } : {}),
       };
     }
     return info;
@@ -133,16 +167,22 @@ export async function getModelInfo(modelStr) {
         (node) => node.prefix === prefixToCheck || node.id === prefixToCheck
       );
       if (matchedOpenAI) {
-        const { apiFormat, targetFormat } = await lookupCustomModelMeta(
+        const meta = await getProviderModelRoutingMeta(
           matchedOpenAI.id as string,
           parsed.model as string
+        );
+        const hasTargetFormat = Object.prototype.hasOwnProperty.call(meta, "targetFormat");
+        const hasUnsupportedParams = Object.prototype.hasOwnProperty.call(
+          meta,
+          "unsupportedParams"
         );
         return {
           provider: matchedOpenAI.id,
           model: parsed.model,
           extendedContext,
-          ...(apiFormat && { apiFormat }),
-          ...(targetFormat && { targetFormat }),
+          ...(meta.apiFormat && { apiFormat: meta.apiFormat }),
+          ...(hasTargetFormat ? { targetFormat: meta.targetFormat } : {}),
+          ...(hasUnsupportedParams ? { unsupportedParams: meta.unsupportedParams } : {}),
         };
       }
 
@@ -152,16 +192,22 @@ export async function getModelInfo(modelStr) {
         (node) => node.prefix === prefixToCheck || node.id === prefixToCheck
       );
       if (matchedAnthropic) {
-        const { apiFormat, targetFormat } = await lookupCustomModelMeta(
+        const meta = await getProviderModelRoutingMeta(
           matchedAnthropic.id as string,
           parsed.model as string
+        );
+        const hasTargetFormat = Object.prototype.hasOwnProperty.call(meta, "targetFormat");
+        const hasUnsupportedParams = Object.prototype.hasOwnProperty.call(
+          meta,
+          "unsupportedParams"
         );
         return {
           provider: matchedAnthropic.id,
           model: parsed.model,
           extendedContext,
-          ...(apiFormat && { apiFormat }),
-          ...(targetFormat && { targetFormat }),
+          ...(meta.apiFormat && { apiFormat: meta.apiFormat }),
+          ...(hasTargetFormat ? { targetFormat: meta.targetFormat } : {}),
+          ...(hasUnsupportedParams ? { unsupportedParams: meta.unsupportedParams } : {}),
         };
       }
     }
@@ -172,7 +218,7 @@ export async function getModelInfo(modelStr) {
       const settings = await getCachedSettings();
       if (settings.stripModelPrefix === true) {
         const strippedResult = await getModelInfoCore(parsed.model, getCombinedModelAliases);
-        return { ...strippedResult, extendedContext };
+        return await attachModelConfigMeta({ ...strippedResult, extendedContext });
       }
     } catch {
       // If settings read fails, fall through to normal resolution
@@ -180,10 +226,10 @@ export async function getModelInfo(modelStr) {
   }
 
   if (!parsed.isAlias) {
-    return await attachCustomApiFormat(await getModelInfoCore(modelStr, null));
+    return await attachModelConfigMeta(await getModelInfoCore(modelStr, null));
   }
 
-  return await attachCustomApiFormat(await getModelInfoCore(modelStr, getCombinedModelAliases));
+  return await attachModelConfigMeta(await getModelInfoCore(modelStr, getCombinedModelAliases));
 }
 
 /**

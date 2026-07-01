@@ -161,7 +161,7 @@ export function normalizeDataRobotCatalogResponse(
 export function normalizeOpenAiLikeModelsResponse(
   data: unknown,
   fallbackOwner: string
-): Array<{ id: string; name: string; owned_by: string }> {
+): Array<Record<string, unknown> & { id: string; name: string; owned_by: string }> {
   const payload = asRecord(data);
   const items = Array.isArray(data)
     ? data
@@ -184,9 +184,20 @@ export function normalizeOpenAiLikeModelsResponse(
         id;
       const ownedBy =
         toNonEmptyString(item.owned_by) || toNonEmptyString(item.provider) || fallbackOwner;
-      return { id, name, owned_by: ownedBy };
+      const metadata = { ...item };
+      delete metadata.id;
+      delete metadata.name;
+      delete metadata.model;
+      delete metadata.display_name;
+      delete metadata.displayName;
+      delete metadata.provider;
+      delete metadata.owned_by;
+      return { ...metadata, id, name, owned_by: ownedBy };
     })
-    .filter((value): value is { id: string; name: string; owned_by: string } => Boolean(value));
+    .filter(
+      (value): value is Record<string, unknown> & { id: string; name: string; owned_by: string } =>
+        Boolean(value)
+    );
 }
 
 export function normalizeSapModelsResponse(

@@ -14,11 +14,15 @@ export type ChatCoreRequestSetup = {
    */
   apiFormat: string | undefined;
   /**
-   * #2905: per-model wire-format override for custom models, injected by getModelInfo. Custom
-   * models aren't in the static registry, so getModelTargetFormat() can't see this — used before
-   * the provider default.
+   * Per-model wire-format override from provider-first model config, injected by getModelInfo.
+   * Used before the static registry model format so operator overrides actually affect routing.
    */
-  customModelTargetFormat: string | undefined;
+  customModelTargetFormat: string | null | undefined;
+  /**
+   * Per-model unsupported parameter list from provider-first model config. Merged with the static
+   * registry list before translating the upstream body.
+   */
+  customModelUnsupportedParams: string[] | undefined;
   /** The client-requested model string, falling back to the resolved model id when absent/blank. */
   requestedModel: string;
 };
@@ -39,13 +43,36 @@ export function resolveChatCoreRequestSetup(
         ? ((modelInfo as { apiFormat?: string }).apiFormat as string)
         : undefined
       : undefined;
-  const customModelTargetFormat: string | undefined =
+  const customModelTargetFormat: string | null | undefined =
     modelInfo && typeof modelInfo === "object" && "targetFormat" in modelInfo
       ? typeof (modelInfo as { targetFormat?: unknown }).targetFormat === "string"
         ? ((modelInfo as { targetFormat?: string }).targetFormat as string)
+        : (modelInfo as { targetFormat?: unknown }).targetFormat === null
+          ? null
+          : undefined
+      : undefined;
+  const customModelUnsupportedParams: string[] | undefined =
+    modelInfo && typeof modelInfo === "object" && "unsupportedParams" in modelInfo
+      ? Array.isArray((modelInfo as { unsupportedParams?: unknown }).unsupportedParams)
+        ? (modelInfo as { unsupportedParams?: unknown[] }).unsupportedParams?.filter(
+            (entry): entry is string => typeof entry === "string" && entry.trim().length > 0
+          )
         : undefined
       : undefined;
   const requestedModel =
     typeof body?.model === "string" && body.model.trim().length > 0 ? body.model : model;
-  return { apiFormat, customModelTargetFormat, requestedModel };
+  return { apiFormat, customModelTargetFormat, customModelUnsupportedParams, requestedModel };
+}
+
+export function mergeUnsupportedParams(
+  registryParams: readonly string[] | null | undefined,
+  modelConfigParams: readonly string[] | null | undefined
+): string[] {
+  return Array.from(
+    new Set(
+      [
+        ...(modelConfigParams !== undefined ? modelConfigParams || [] : registryParams || []),
+      ].filter((entry): entry is string => typeof entry === "string" && entry.trim().length > 0)
+    )
+  );
 }
