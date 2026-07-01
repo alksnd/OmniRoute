@@ -85,7 +85,7 @@ import {
   parseGeminiModelsList,
   type GeminiDiscoveryModel,
 } from "@/lib/providerModels/geminiModelsParser";
-import { getSyncedAvailableModels } from "@/lib/db/models";
+import { getSyncedAvailableModels, type SyncedAvailableModel } from "@/lib/db/models";
 import { fetchCursorAgentModels } from "@/lib/providerModels/cursorAgent";
 
 type JsonRecord = Record<string, unknown>;
@@ -204,6 +204,118 @@ function mergeLocalCatalogModels<T extends LocalCatalogModel, U extends LocalCat
     ...registryCatalogModels,
     ...specialtyCatalogModels.filter((model) => !registryModelIds.has(model.id)),
   ];
+}
+
+type SyncedLocalCatalogModel = LocalCatalogModel &
+  Pick<SyncedAvailableModel, "capabilities" | "capabilityOverrides" | "compat">;
+
+function toSyncedLocalCatalogModel(model: SyncedAvailableModel): SyncedLocalCatalogModel {
+  const out: SyncedLocalCatalogModel = {
+    id: model.id,
+    name: model.name || model.id,
+    ...(model.apiFormat ? { apiFormat: model.apiFormat } : {}),
+    ...(model.supportedEndpoints ? { supportedEndpoints: model.supportedEndpoints } : {}),
+    ...(model.capabilities ? { capabilities: model.capabilities } : {}),
+    ...(model.capabilityOverrides ? { capabilityOverrides: model.capabilityOverrides } : {}),
+    ...(model.compat ? { compat: model.compat } : {}),
+  };
+  return out;
+}
+
+function assignLocalCatalogField(
+  target: Record<string, unknown>,
+  key: string,
+  value: unknown,
+  include = true
+) {
+  if (!include || value === undefined || value === null) return;
+  target[key] = value;
+}
+function toLocalCatalogResponseModel(
+  model: LocalCatalogModel,
+  provider: string,
+  ownedByProvider: boolean,
+  includeProviderFirstMetadata: boolean
+) {
+  const record = model as Record<string, unknown>;
+  const out: Record<string, unknown> = {
+    id: model.id,
+    name: model.name || model.id,
+  };
+  assignLocalCatalogField(out, "apiFormat", record.apiFormat);
+  assignLocalCatalogField(out, "supportedEndpoints", record.supportedEndpoints);
+  assignLocalCatalogField(out, "capabilities", record.capabilities, includeProviderFirstMetadata);
+  assignLocalCatalogField(
+    out,
+    "capabilityOverrides",
+    record.capabilityOverrides,
+    includeProviderFirstMetadata
+  );
+  assignLocalCatalogField(out, "compat", record.compat, includeProviderFirstMetadata);
+  assignLocalCatalogField(out, "owned_by", provider, ownedByProvider);
+  return out;
+}
+
+const DISCOVERY_MODEL_CANONICAL_FIELDS = new Set([
+  "id",
+  "name",
+  "display_name",
+  "displayName",
+  "model",
+  "object",
+  "provider",
+  "capabilities",
+  "capabilityOverrides",
+  "compat",
+  "contextLength",
+  "inputTokenLimit",
+  "outputTokenLimit",
+  "supportsVision",
+  "supportsTools",
+  "toolCalling",
+  "supportsThinking",
+  "supportsReasoning",
+  "supportsXHighEffort",
+  "supportsMaxEffort",
+  "defaultThinkingBudget",
+  "thinkingBudgetCap",
+  "maxThinkingBudget",
+  "thinkingOverhead",
+  "adaptiveMaxTokens",
+  "interleavedField",
+  "targetFormat",
+  "unsupportedParams",
+  "normalizeToolCallId",
+  "preserveOpenAIDeveloperRole",
+  "compatByProtocol",
+  "upstreamHeaders",
+]);
+
+function getDiscoveryModelId(model: unknown): string | null {
+  const record = asRecord(model);
+  return (
+    toNonEmptyString(record.id) || toNonEmptyString(record.name) || toNonEmptyString(record.model)
+  );
+}
+
+function toApiDiscoveryResponseModel(
+  rawModel: unknown,
+  persistedModel: SyncedAvailableModel
+): Record<string, unknown> {
+  const raw = asRecord(rawModel);
+  const out: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(raw)) {
+    if (!DISCOVERY_MODEL_CANONICAL_FIELDS.has(key) && value !== undefined) out[key] = value;
+  }
+  out.id = persistedModel.id;
+  out.name = persistedModel.name || persistedModel.id;
+  assignLocalCatalogField(out, "apiFormat", persistedModel.apiFormat);
+  assignLocalCatalogField(out, "supportedEndpoints", persistedModel.supportedEndpoints);
+  assignLocalCatalogField(out, "description", persistedModel.description);
+  assignLocalCatalogField(out, "capabilities", persistedModel.capabilities);
+  assignLocalCatalogField(out, "capabilityOverrides", persistedModel.capabilityOverrides);
+  assignLocalCatalogField(out, "compat", persistedModel.compat);
+  return out;
 }
 
 function buildOptionalBearerHeaders(token: string | null | undefined): Record<string, string> {
@@ -363,7 +475,7 @@ function normalizeDataRobotCatalogResponse(data: unknown): Array<{ id: string; n
 function normalizeOpenAiLikeModelsResponse(
   data: unknown,
   fallbackOwner: string
-): Array<{ id: string; name: string; owned_by: string }> {
+): Array<Record<string, unknown> & { id: string; name: string; owned_by: string }> {
   const payload = asRecord(data);
   const items = Array.isArray(data)
     ? data
@@ -386,9 +498,12 @@ function normalizeOpenAiLikeModelsResponse(
         id;
       const ownedBy =
         toNonEmptyString(item.owned_by) || toNonEmptyString(item.provider) || fallbackOwner;
-      return { id, name, owned_by: ownedBy };
+      return { ...item, id, name, owned_by: ownedBy };
     })
-    .filter((value): value is { id: string; name: string; owned_by: string } => Boolean(value));
+    .filter(
+      (value): value is Record<string, unknown> & { id: string; name: string; owned_by: string } =>
+        Boolean(value)
+    );
 }
 
 function normalizeSapModelsResponse(
@@ -910,21 +1025,11 @@ export async function GET(
     // Check for synced models from ANY connection of this provider.
     // When sync has been performed (even on a different connection),
     // use the synced list as the authoritative source instead of static models.
-    let providerSyncedModels: Array<{
-      id: string;
-      name: string;
-      apiFormat?: string;
-      supportedEndpoints?: string[];
-    }> | null = null;
+    let providerSyncedModels: SyncedLocalCatalogModel[] | null = null;
     try {
       const allSynced = await getSyncedAvailableModels(provider);
       if (Array.isArray(allSynced) && allSynced.length > 0) {
-        providerSyncedModels = allSynced.map((m) => ({
-          id: m.id,
-          name: m.name || m.id,
-          ...(m.apiFormat ? { apiFormat: m.apiFormat } : {}),
-          ...(m.supportedEndpoints ? { supportedEndpoints: m.supportedEndpoints } : {}),
-        }));
+        providerSyncedModels = allSynced.map(toSyncedLocalCatalogModel);
       }
     } catch {
       // DB unavailable — fall through to static catalog
@@ -937,21 +1042,14 @@ export async function GET(
 
     const toLocalCatalogModels = () => {
       const localCatalog = mergeLocalCatalogModels(registryCatalogModels, specialtyCatalogModels);
-      return localCatalog.map((model) => ({
-        id: model.id,
-        name: model.name || model.id,
-        ...((model as Record<string, unknown>).apiFormat
-          ? { apiFormat: (model as Record<string, unknown>).apiFormat as string | undefined }
-          : {}),
-        ...((model as Record<string, unknown>).supportedEndpoints
-          ? {
-              supportedEndpoints: (model as Record<string, unknown>).supportedEndpoints as
-                | string[]
-                | undefined,
-            }
-          : {}),
-        ...(registryCatalogModels.length > 0 ? { owned_by: provider } : {}),
-      }));
+      return localCatalog.map((model) =>
+        toLocalCatalogResponseModel(
+          model,
+          provider,
+          registryCatalogModels.length > 0,
+          Boolean(providerSyncedModels)
+        )
+      );
     };
 
     const buildCachedDiscoveryResponse = (warning?: string) =>
@@ -1024,70 +1122,46 @@ export async function GET(
     };
 
     const buildApiDiscoveryResponse = async (models: any[], warning?: string) => {
-      const discoveredModels = await persistDiscoveredModels(provider, connectionId, models);
-      if (discoveredModels.length > 0) {
+      if (!Array.isArray(models) || models.length === 0) {
+        const fallback = buildDiscoveryFallbackResponse({
+          cacheWarning: "No remote models discovered — using cached catalog",
+          localWarning: "No remote models discovered — using local catalog",
+        });
+        if (fallback) return fallback;
         return buildResponse({
           provider,
           connectionId,
-          models,
+          models: [],
           source: "api",
           ...(warning ? { warning } : {}),
         });
       }
 
-      // Empty discovery just cleared THIS connection's synced cache (via
-      // persistDiscoveredModels([])). `providerSyncedModels` was read at the top
-      // of the handler and is now stale, so it must not leak the just-cleared
-      // models back into the response (#3148 made synced authoritative for the
-      // normal path; here we re-read the current state instead). Re-derive the
-      // local catalog from the provider's remaining synced models (union across
-      // its other connections) or the static catalog when none remain.
-      let freshSynced: Awaited<ReturnType<typeof getSyncedAvailableModels>> = [];
-      try {
-        freshSynced = await getSyncedAvailableModels(provider);
-      } catch {
-        /* DB unavailable — fall through to static catalog */
-      }
-      const freshRegistry = freshSynced.length
-        ? freshSynced.map((m) => ({
-            id: m.id,
-            name: m.name || m.id,
-            ...(m.apiFormat ? { apiFormat: m.apiFormat } : {}),
-            ...(m.supportedEndpoints ? { supportedEndpoints: m.supportedEndpoints } : {}),
-          }))
-        : getModelsByProviderId(provider) || [];
-      const freshSpecialty = freshSynced.length ? [] : getStaticModelsForProvider(provider) || [];
-      const freshLocal = mergeLocalCatalogModels(freshRegistry, freshSpecialty).map((model) => ({
-        id: model.id,
-        name: model.name || model.id,
-        ...((model as Record<string, unknown>).apiFormat
-          ? { apiFormat: (model as Record<string, unknown>).apiFormat as string | undefined }
-          : {}),
-        ...((model as Record<string, unknown>).supportedEndpoints
-          ? {
-              supportedEndpoints: (model as Record<string, unknown>).supportedEndpoints as
-                | string[]
-                | undefined,
-            }
-          : {}),
-        ...(freshRegistry.length > 0 ? { owned_by: provider } : {}),
-      }));
-      if (freshLocal.length > 0) {
+      const persistedModels = await persistDiscoveredModels(provider, connectionId, models);
+      if (persistedModels.length > 0) {
+        const persistedById = new Map(persistedModels.map((model) => [model.id, model]));
+        const responseModels = models
+          .map((model) => {
+            const id = getDiscoveryModelId(model);
+            const persisted = id ? persistedById.get(id) : undefined;
+            return persisted ? toApiDiscoveryResponseModel(model, persisted) : null;
+          })
+          .filter((model): model is Record<string, unknown> => Boolean(model));
         return buildResponse({
           provider,
           connectionId,
-          models: freshLocal,
-          source: "local_catalog",
-          warning: "No remote models discovered — using local catalog",
+          models: responseModels,
+          source: "api",
+          ...(warning ? { warning } : {}),
         });
       }
 
-      return buildResponse({
-        provider,
-        connectionId,
-        models: [],
-        source: "api",
+      const fallback = buildDiscoveryFallbackResponse({
+        cacheWarning: "No usable remote models discovered — using cached catalog",
+        localWarning: "No usable remote models discovered — using local catalog",
       });
+      if (fallback) return fallback;
+      return buildResponse({ provider, connectionId, models: [], source: "api" });
     };
 
     if (provider === "reka") {
